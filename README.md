@@ -1,3 +1,19 @@
+# VR mod for larp (unofficial)
+
+This is a fork of [larp](https://github.com/larpcity/larp) with an **unofficial room-scale VR mod** (OpenXR, Linux,
+tested with a Valve Index through Monado). **Start here: [vr-mod/README.md](vr-mod/README.md)** (requirements, setup,
+controls, settings).
+
+- Not affiliated with or endorsed by the game's developer or publisher, larp or VIctory. Please do not report VR
+  issues to larp.
+- **No game files, code, assets or keys are in this repository.** You need your own copy of the game (build 1.0.2.1).
+  The mod hooks your exe in memory at runtime and never changes it; `vr-mod/tools/verify-exe.sh` checks your copy
+  locally.
+- The VR code: `crates/larp-gpu/src/vr/`, plus small hooks in `larp-game` and `larp-hle`. GPL-3.0-or-later.
+- Based on larp at upstream commit `ecbd66e`. larp's own README follows.
+
+---
+
 # larp (Community Enhanced Fork)
 
 [![CI](https://github.com/gamingwithhomie/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/gamingwithhomie/larp/actions/workflows/ci.yml)

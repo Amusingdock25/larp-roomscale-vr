@@ -37,6 +37,8 @@ pub mod rainrange;
 pub mod runtime;
 pub mod mapmouse;
 pub mod settings;
+mod skelprobe;
+mod doorprobe;
 pub mod vehicle;
 
 pub use host::HostPolicy;

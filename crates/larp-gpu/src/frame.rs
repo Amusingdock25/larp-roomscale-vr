@@ -53,6 +53,12 @@ pub(crate) extern "system" fn set_interval(
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
+    // Local (gta6 workspace, session 25): `LARP_FRAME_INTERVAL_US=<us>` paces at that interval
+    // instead of the title's (1 = uncapped), like VIctory-xmem's VICTORY_FRAME_INTERVAL_MS=0.
+    let interval = std::env::var("LARP_FRAME_INTERVAL_US")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(interval, |us| Duration::from_micros(us.max(1)));
     tracing::info!(?interval, "frame interval: asked by the title");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST

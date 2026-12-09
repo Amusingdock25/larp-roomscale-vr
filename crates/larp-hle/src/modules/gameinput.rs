@@ -916,6 +916,10 @@ impl Hub {
         for (slot, wanted) in self.rumble.iter().enumerate() {
             let wanted = wanted.swap(0, Ordering::Relaxed);
             if wanted & RUMBLE_SET != 0 {
+                // gta6 session 26: VR controllers feel pad 0's rumble.
+                if slot == 0 {
+                    larp_gpu::vr::rumble((wanted >> 16) as u16, wanted as u16);
+                }
                 (lock(&self.rumbler))(slot, (wanted >> 16) as u16, wanted as u16);
             }
         }
@@ -992,6 +996,143 @@ impl Hub {
     }
 }
 
+/// Local (gta6 workspace, session 26): VR. The controllers (`larp_gpu::vr::pad`) drive pad 0 too
+/// (buttons on either, each axis from whichever is pushed further); F8 head-bob filter, F9 recentre.
+fn vr_input(pads: &mut [Option<PadState>; PADS], keys: &[KeyState]) {
+    if !larp_gpu::vr::on() {
+        return;
+    }
+    crate::skelprobe::poll();
+    crate::doorprobe::poll();
+    // Session 33 (doors): the title's vehicles near the player, for the VR car doors (`larp_gpu::vr::doorplay`).
+    larp_gpu::vr::doorplay::set_vehicles(crate::doorprobe::nearby().into_iter().map(|v| (v.handle, v.rows)).collect());
+    if larp_gpu::vr::on()
+        && let Some((p, ent)) = crate::vehicle::player_pose()
+    {
+        larp_gpu::vr::skel::set_player(p, ent);
+    }
+    static FKEYS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    // F8 head-bob filter, F9 recentre, F1 controls panel (session 27).
+    let down = u8::from(keys.iter().any(|k| k.virtual_key == 0x77))
+        | (u8::from(keys.iter().any(|k| k.virtual_key == 0x78)) << 1)
+        | (u8::from(keys.iter().any(|k| k.virtual_key == 0x70)) << 2);
+    let was = FKEYS.swap(down, std::sync::atomic::Ordering::Relaxed);
+    for (bit, vk) in [(1u8, 0x77u8), (2, 0x78), (4, 0x70)] {
+        if down & bit != 0 && was & bit == 0 {
+            larp_gpu::vr::key(vk);
+        }
+    }
+    // Session 27: where the player is and what is in hand, for pointer aim, the laser and the gestures
+    // (`larp_gpu::vr::play`); the triggers as the title gets them (any pad), for its aim test.
+    let triggers = |pads: &[Option<PadState>; PADS]| {
+        pads.iter().flatten().fold((0f32, 0f32), |(l, r), p| (l.max(p.left_trigger), r.max(p.right_trigger)))
+    };
+    let seat = crate::vehicle::seat();
+    // Session 29: the car's own wheel is learnt and held in the driver's seat only.
+    larp_gpu::vr::skel::set_driver(seat == crate::vehicle::Seat::Driver);
+    let game = (
+        seat != crate::vehicle::Seat::None,
+        crate::vehicle::is_unarmed(),
+        crate::vehicle::is_cinematic_camera_active(),
+    );
+    // Session 28 checks (`VICTORY_VR_SCRIPT=1`): the input script's pad (slot 0) goes through the controllers' mapping
+    // instead of straight to the title.
+    if larp_gpu::vr::script_on()
+        && let Some(p) = pads[0].as_mut()
+    {
+        larp_gpu::vr::feed_script(larp_gpu::vr::VrPad {
+            buttons: p.buttons,
+            left_trigger: p.left_trigger,
+            right_trigger: p.right_trigger,
+            left_x: p.left_x,
+            left_y: p.left_y,
+            right_x: p.right_x,
+            right_y: p.right_y,
+            ..Default::default()
+        });
+        // Taken by the controllers' mapping once it runs (its pad comes back merged below).
+        if larp_gpu::vr::pad().is_some() {
+            *p = PadState::default();
+        }
+    }
+    let Some(vr) = larp_gpu::vr::pad() else {
+        // Session 32: once the controllers have been read, pad 0 stays connected (neutral) while they are not (asleep,
+        // out of tracking, the XR session not yet running): the title showed "CONTROLLER DISCONNECTED" and paused.
+        if larp_gpu::vr::pad_seen() {
+            pads[0].get_or_insert_with(PadState::default);
+        }
+        let (lt, rt) = triggers(pads);
+        larp_gpu::vr::set_game_state(game.0, game.1, game.2, lt, rt);
+        return;
+    };
+    let pad = pads[0].get_or_insert_with(PadState::default);
+    let far = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
+    pad.buttons |= vr.buttons;
+    pad.left_trigger = pad.left_trigger.max(vr.left_trigger);
+    pad.right_trigger = pad.right_trigger.max(vr.right_trigger);
+    pad.left_x = far(pad.left_x, vr.left_x);
+    pad.left_y = far(pad.left_y, vr.left_y);
+    pad.right_x = far(pad.right_x, vr.right_x);
+    pad.right_y = far(pad.right_y, vr.right_y);
+    let (lt, rt) = triggers(pads);
+    larp_gpu::vr::set_game_state(game.0, game.1, game.2, lt, rt);
+}
+
+/// Local (gta6 workspace, session 25): "change view" (the pad's View/Back, or V) is held back from the
+/// title while down: held ~0.45 s it toggles the first-person view (`crate::firstperson`, as F7; the
+/// F10 menu's row is not updated), a shorter tap leaves first person if on, else reaches the title as
+/// a 120 ms tap on release (its own "change view").
+fn first_person_gate(pads: &mut [Option<PadState>; PADS], keys: &mut Vec<KeyState>) {
+    use std::sync::Mutex;
+    struct Gate {
+        down_since: Option<Instant>,
+        fired: bool,
+        key: bool,
+        pulse_until: Option<(Instant, bool)>,
+    }
+    static GATE: Mutex<Gate> = Mutex::new(Gate { down_since: None, fired: false, key: false, pulse_until: None });
+    const HOLD: Duration = Duration::from_millis(450);
+    const PULSE: Duration = Duration::from_millis(120);
+    let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let v_key = keys.iter().any(|k| k.virtual_key == b'V');
+    let down = v_key || pads.iter().flatten().any(|p| p.buttons & VIEW != 0);
+    match (down, g.down_since) {
+        (true, None) => {
+            g.down_since = Some(now);
+            g.fired = false;
+            g.key = v_key;
+        }
+        (true, Some(t)) if !g.fired && now.duration_since(t) >= HOLD => {
+            g.fired = true;
+            crate::firstperson::set(!crate::firstperson::on());
+        }
+        (false, Some(_)) => {
+            g.down_since = None;
+            if !g.fired {
+                if crate::firstperson::on() {
+                    crate::firstperson::set(false);
+                } else {
+                    g.pulse_until = Some((now + PULSE, g.key));
+                }
+            }
+        }
+        _ => {}
+    }
+    let pulse = g.pulse_until.filter(|(t, _)| now < *t);
+    keys.retain(|k| k.virtual_key != b'V');
+    if let Some((_, true)) = pulse {
+        keys.push(KeyState { scan_code: 0x2f, virtual_key: b'V', ..Default::default() });
+    }
+    for p in pads.iter_mut().flatten() {
+        if matches!(pulse, Some((_, false))) {
+            p.buttons |= VIEW;
+        } else {
+            p.buttons &= !VIEW;
+        }
+    }
+}
+
 impl State {
     fn poll(
         &mut self,
@@ -1006,6 +1147,8 @@ impl State {
             pads = pads.map(|p| p.map(|_| PadState::default()));
             keys.clear();
         }
+        vr_input(&mut pads, &keys);
+        first_person_gate(&mut pads, &mut keys);
         let any_pad = pads.iter().any(Option::is_some);
         let mapped = !blocked && maps_keys();
         if std::mem::replace(&mut self.mapped, mapped) != mapped {

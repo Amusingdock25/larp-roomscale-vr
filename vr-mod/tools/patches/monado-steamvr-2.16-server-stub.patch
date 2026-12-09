@@ -1,0 +1,12 @@
+diff --git a/src/xrt/drivers/steamvr_lh/interfaces/server.hpp b/src/xrt/drivers/steamvr_lh/interfaces/server.hpp
+index 7e1bbc2..062b27d 100644
+--- a/src/xrt/drivers/steamvr_lh/interfaces/server.hpp
++++ b/src/xrt/drivers/steamvr_lh/interfaces/server.hpp
+@@ -115,4 +115,7 @@ class Server
+ 	virtual void
+ 	UnknownFunc034()
+ 	{}
++	virtual void
++	UnknownFunc035()
++	{}
+ };

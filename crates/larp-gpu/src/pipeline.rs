@@ -635,7 +635,19 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
-        parse_skip_hashes(&value)
+        let mut hashes = parse_skip_hashes(&value);
+        // VR (session 32): the title's screen blur composites (its blur filter's last pass, which writes the blurred,
+        // red/blue-fringed picture back) dropped: the weapon wheel's blur, and by their names the radial/directional
+        // blurs (crashes, speed) and the vignette blur. `VICTORY_VR_SCREEN_BLUR=1` keeps them.
+        if crate::vr::screen_blur_dropped() {
+            for h in crate::vr::SCREEN_BLUR_COMPOSITES {
+                if !hashes.iter().any(|x| x == h) {
+                    hashes.push((*h).to_owned());
+                }
+            }
+            tracing::info!(?hashes, "VR: the title's screen blur composites dropped (VICTORY_VR_SCREEN_BLUR=1 keeps them)");
+        }
+        hashes
     });
     if hashes.is_empty() {
         return None;

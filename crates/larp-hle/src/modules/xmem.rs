@@ -2253,3 +2253,22 @@ mod tests {
         assert!(known.starts(6 * PAGE) && known.ends(6 * PAGE) && known.ends(7 * PAGE));
     }
 }
+
+/// Local (gta6 workspace, session 29): every address the title maps the byte at `addr` to (the title maps physical
+/// pages at more than one address: a CPU write through one view is not seen by a watchpoint on another), `addr`
+/// itself included; empty when `addr` is not in a view of physical pages.
+pub fn aliases_of(addr: usize) -> Vec<usize> {
+    let phys = physical();
+    let Some((&start, (len, slice))) = phys.views.range(..=addr).next_back() else { return Vec::new() };
+    if addr >= start + *len {
+        return Vec::new();
+    }
+    let o = addr - start;
+    let index = slice.index + o / PAGE;
+    let within = o % PAGE;
+    phys.views
+        .iter()
+        .filter(|(_, (l, s))| Arc::ptr_eq(&s.section, &slice.section) && index >= s.index && index < s.index + l / PAGE)
+        .map(|(&v, (_, s))| v + (index - s.index) * PAGE + within)
+        .collect()
+}

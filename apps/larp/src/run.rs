@@ -25,6 +25,8 @@ pub fn run(
     let prepared = larp_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
     let build = larp_game::identify(&hash);
+    // The title's VR addresses: the built-in 1.0.2.1 table, or a sigscan file for this exact build (s33 `pub`).
+    larp_game::title_offsets::install(&hash);
     match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
@@ -146,7 +148,17 @@ pub fn run(
     //   LARP_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
     //   LARP_PROMPTS=xbox: keep stock Xbox prompts
     {
+        // VR mod (session 32): with VICTORY_VR_XR=1 and LARP_PROMPTS unset/auto, the prompts name the VR
+        // controllers' buttons (key caps labelled RA/RB/LA/LB, R-stick down/up), the rest the stock pictures: no
+        // controller exists at start (the XR session makes pad 0 later), so `auto` picked keyboard key caps.
+        let vr_prompts = std::env::var("VICTORY_VR_XR").is_ok_and(|v| v == "1")
+            && prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) == PromptsAsked::Auto;
+        if vr_prompts {
+            larp_game::prompts::use_vr_labels();
+            println!("prompts        VR controllers' buttons (LARP_PROMPTS=xbox for the stock ones)");
+        }
         let style = match prompts_asked(std::env::var_os("LARP_PROMPTS").as_deref()) {
+            PromptsAsked::Auto if vr_prompts => Some(larp_game::prompts::Style::KeyCaps),
             PromptsAsked::Auto => auto_prompt_style(),
             PromptsAsked::Xbox => None,
             PromptsAsked::Forced(style) => Some(style),
@@ -158,6 +170,7 @@ pub fn run(
             };
             
             if style == larp_game::prompts::Style::KeyCaps
+                && !vr_prompts
                 && larp_hle::modules::gameinput::mouse::mnk_enabled()
             {
                 larp_game::prompts::use_bound_keys(
@@ -250,6 +263,8 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    // gta6 workspace (session 26): VR camera hooks (`VICTORY_VR_XR=1`), before the title runs.
+    larp_gpu::vr::install(image.base());
     crate::hooks::rain_height_range(&hash, image.base());
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.

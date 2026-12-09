@@ -1334,6 +1334,7 @@ fn write_told(at: usize, len: usize) {
 /// the copies that took the block before it keep the old bytes. Either
 /// way for good: the block stays clean.
 pub(crate) fn our_write<R>(at: usize, len: usize, write: impl FnOnce() -> R) -> R {
+    crate::vr::skel::layer_write_seen(at, len);
     // What shaders wrote, put back: not final any longer
     // (`crate::finals`; a title copy done here was told so already).
     crate::finals::written(at, len, true);

@@ -502,7 +502,8 @@ pub const SETTINGS: &[Setting] = &[
         target: field(0x56C, Kind::Bool),
         choices: SWITCH,
         when: When::Reset,
-        env: None,
+        // gta6 workspace session 32: VR turns it off (run-larp.sh VR=1; it smears near surfaces as the head moves).
+        env: Some("LARP_MOTION_BLUR"),
     },
     Setting {
         key: "motion_blur_limit",

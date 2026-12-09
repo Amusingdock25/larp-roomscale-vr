@@ -248,7 +248,34 @@ pub fn use_bound_keys(keys: Vec<(PadControl, Vec<u8>)>) -> bool {
     BOUND_KEYS.set(keys).is_ok()
 }
 
+static VR_LABELS: OnceLock<()> = OnceLock::new();
+
+/// Has the prompts name the VR controllers' buttons (VR mod, session 32): the
+/// title's pad buttons as the Index buttons that press them (`RA` = the right
+/// controller's A, `LB` = the left's B, `R\u{2193}`/`R\u{2191}` = the right
+/// stick down/up for LB/RB). Other controls (sticks, triggers, d-pad) keep
+/// their gamepad pictures, which match the controllers.
+pub fn use_vr_labels() -> bool {
+    VR_LABELS.set(()).is_ok()
+}
+
+/// [`use_vr_labels`]'s names.
+fn vr_label(control: PadControl) -> Option<&'static str> {
+    Some(match control {
+        PadControl::A => "RA",
+        PadControl::B => "RB",
+        PadControl::X => "LA",
+        PadControl::Y => "LB",
+        PadControl::LeftShoulder => "R\u{2193}",
+        PadControl::RightShoulder => "R\u{2191}",
+        _ => return None,
+    })
+}
+
 fn input_labels(controls: &[PadControl]) -> Option<Vec<&'static str>> {
+    if VR_LABELS.get().is_some() {
+        return controls.iter().map(|&c| vr_label(c)).collect();
+    }
     labels_for(BOUND_KEYS.get().map(Vec::as_slice), controls)
 }
 

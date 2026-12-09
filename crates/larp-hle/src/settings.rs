@@ -242,12 +242,14 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value)
                 .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        // gta6 workspace session 32: one of the option's own values by its text first (`off`/`on` for a switch:
+        // LARP_MOTION_BLUR=off), else a number (the frame rate).
+        Target::Field { .. } => {
+            let t = text.trim();
+            s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value).or_else(|| {
+                t.parse::<u32>().ok().filter(|r| (1..=1000).contains(r)).map(f64::from)
+            })
+        }
         // One of the option's own values, by its text, or its number; off
         // (`off` or `0`) also leaves the title's upscaler unhooked
         // (`larp_gpu::dlss::wanted`).
@@ -341,7 +343,16 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
-        Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPerson => {
+            // gta6 session 26: in VR first person is on at the start (`VICTORY_VR_FIRST_PERSON=0`: the
+            // setting's); the menu and F7 still switch it.
+            static VR_FIRST: std::sync::Once = std::sync::Once::new();
+            let mut on = value == Some(1.0);
+            VR_FIRST.call_once(|| {
+                on |= larp_gpu::vr::on() && std::env::var("VICTORY_VR_FIRST_PERSON").map_or(true, |v| v != "0");
+            });
+            crate::firstperson::set(on)
+        }
         Target::Language => {
             const LANG_TAGS: [&str; 10] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru"];

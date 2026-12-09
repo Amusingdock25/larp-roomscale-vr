@@ -892,7 +892,8 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     // Streamline's frame generation (`crate::slfg`) tags the same copies.
-    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) {
+    // (VR, gta6 session 26: the eyes need each frame's depth too.)
+    if generated_each() == 0 && !(crate::slfg::live() && asked() != 0) && !crate::vr::on() {
         return;
     }
     let _zone = larp_tracy::zone!("frame generation: copy the frame's inputs");
@@ -974,6 +975,16 @@ pub(crate) fn submitted(lists: &[This]) {
     let mut pending = held(&PENDING);
     for &list in lists {
         if let Some(mut inputs) = take_pending(&mut pending, list as usize) {
+            if crate::vr::on() {
+                crate::vr::eyes::depth_submitted(crate::vr::eyes::Depth {
+                    texture: inputs.copies.depth.clone(),
+                    render: inputs.render,
+                    near: inputs.planes[0],
+                    far: inputs.planes[1],
+                    vfov: inputs.fov,
+                    inverted: inputs.depth_inverted,
+                });
+            }
             let mut submitted = held(&SUBMITTED);
             // A dispatch no present took: its reset still counts.
             inputs.reset |= submitted.as_ref().is_some_and(|earlier| earlier.reset);
@@ -1414,6 +1425,7 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        let mut vr_drawn = false;
         let ran = self.run(host, CARD_SHOWN, |list, _| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
@@ -1440,6 +1452,23 @@ impl Presenting {
                         crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
                     }
                 }
+                // VR (gta6 session 26): both eyes from this picture (ours, at rest readable).
+                let t = match shown {
+                    Shown::Kept => crate::vr::eyes::Picture::Real,
+                    Shown::Generated(i) => crate::vr::eyes::Picture::Generated((i + 1) as f32 / (pictures.generated.len() + 1) as f32),
+                };
+                // gta6 session 32: the window shows the spectator view by default (`VICTORY_VR_MIRROR=flat`: the picture).
+                let mirror = crate::vr::eyes::mirror_mode() != 0;
+                vr_drawn = crate::vr::eyes::wanted()
+                    && crate::vr::eyes::record(
+                        host,
+                        list,
+                        (source, DXGI_FORMAT(pictures.made_for.2)),
+                        pictures.over.first().map(|(o, f)| (o, *f)),
+                        DXGI_FORMAT(pictures.made_for.2),
+                        t,
+                        mirror.then_some((&back, state)),
+                    );
                 if crate::overlay::shown() {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
@@ -1450,6 +1479,9 @@ impl Presenting {
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
+        }
+        if ran && vr_drawn {
+            crate::vr::xr::submitted(&host.graphics_queue());
         }
         if ran {
             self.present();

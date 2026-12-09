@@ -1,0 +1,45 @@
+# VR settings for `VR=1 tools/run.sh`. Copy to vr-mod/data/larp/vr.conf and uncomment what you want.
+# One KEY=value per line; only VICTORY_VR_*, LARP_* and FG keys are read; the file is parsed, never run as a script.
+# A variable set on the command line wins over this file. Defaults are what VR=1 runs without the file.
+# Most of these can now be changed in the headset (hold the left trackpad centre, or F1: the VR settings
+# menu). Values set in the menu are saved (vr-mod/data/larp/cache/vr-settings.txt) and win over this file for the keys the
+# menu has; this file then gives their defaults.
+
+# Comfort
+#VICTORY_VR_BLINK=0              # no fade to black when the game moves the camera (car doors, cutscene cuts)
+#VICTORY_VR_SNAP=30              # snap turn in 30 deg steps instead of smooth turning
+#VICTORY_VR_VIGNETTE=0.6         # tunnel vision while turning
+#VICTORY_VR_LEVEL=0              # let the game's camera pitch tilt the view on foot (default: level)
+
+# Interface
+#VICTORY_VR_HUD=head             # HUD fixed in view (default: follow = a panel that follows lazily)
+#VICTORY_VR_HUD_WIDTH_DEG=70     # bigger HUD panel (default 62)
+#VICTORY_VR_HUD_DEPTH=2.0        # HUD panel nearer (metres, default 2.5)
+#LARP_PROMPTS=xbox               # stock Xbox button prompts (Oculus Touch / WMR controllers)
+
+# Body and hands
+#VICTORY_VR_EYE_OFFSET=-0.05     # eyes 5 cm lower on foot (up,forward in metres)
+#VICTORY_VR_CAR_EYE_OFFSET=-0.05,0
+#VICTORY_VR_HOLSTER=0            # no draw/holster gesture at the right hip
+#VICTORY_VR_HOLSTER_DROP=0.5     # the hip zone lower (metres below the eyes, default 0.40)
+#VICTORY_VR_WIRES=0              # no hotwire gesture
+
+# Shooting
+#VICTORY_VR_LASER_STYLE=dot      # laser: just the dot at the hit (default: beam from the muzzle and dot)
+#VICTORY_VR_RECOIL=0.5           # recoil kick in the hand (0 = off, default 1)
+#VICTORY_VR_SHOT_HAPTIC=0         # no vibration per shot (default 0.8)
+
+# Body
+#VICTORY_VR_TORSO_YAW=0           # Jason's chest does not turn with your head (default: follows past 40 deg)
+#VICTORY_VR_TORSO_DEADZONE=30     # chest follows sooner (degrees)
+
+# Experimental
+#VICTORY_VR_DOORS=1               # car doors by hand (handle placement not finished)
+
+# Driving
+#VICTORY_VR_WHEEL_GAIN=0.7       # calmer steering (1 = 1:1 with the car's wheel)
+
+# Picture
+#VICTORY_VR_SCREEN_BLUR=1        # keep the game's full-screen blur effects
+#LARP_MOTION_BLUR=on             # the game's motion blur (off in VR by default)
+#FG=0                            # no frame generation (fewer pictures per second, less latency)

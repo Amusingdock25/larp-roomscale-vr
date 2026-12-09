@@ -263,7 +263,9 @@ unsafe fn install_auto_center(base: usize, mode: AutoCenterMode) {
 unsafe extern "C" fn ac_entered(regs: *mut Regs) {
     // SAFETY: `callhook`'s saved volatile registers and stack return slot.
     let regs = unsafe { &mut *regs };
-    let Ok(Some((h, p))) = std::panic::catch_unwind(|| auto_center_state(regs.rcx, regs.rdx))
+    // gta6 session 31: VR aiming sets the camera's heading/pitch here (on foot; `larp_gpu::vr::play` direct aim).
+    let vr = std::panic::catch_unwind(|| vr_aim_state(regs.rcx, regs.rdx)).ok().flatten();
+    let Ok(Some((h, p))) = std::panic::catch_unwind(|| vr.or_else(|| auto_center_state(regs.rcx, regs.rdx)))
     else {
         return;
     };
@@ -302,6 +304,30 @@ fn auto_center_state(ac: u64, flag: u64) -> Option<(f32, f32)> {
             (p_ptr as *const f32).read_unaligned(),
         )
     };
+    (h.is_finite() && p.is_finite()).then_some((h, p))
+}
+
+/// gta6 session 31: the VR aim target, when VR aims directly and `ac` is a live auto-centre (its heading/pitch pointers
+/// readable). Logs the first calls (flag, current heading/pitch against the target).
+fn vr_aim_state(ac: u64, flag: u64) -> Option<(f32, f32)> {
+    let (h, p) = larp_gpu::vr::direct_aim_target()?;
+    if !ptr_ok(ac) {
+        return None;
+    }
+    let in_vehicle = seat() != Seat::None;
+    // SAFETY: as `auto_center_state`: the pointers are checked before use.
+    let (ch, cp) = unsafe {
+        let h_ptr = ((ac + 0xd8) as *const u64).read_unaligned();
+        let p_ptr = ((ac + 0xe0) as *const u64).read_unaligned();
+        if !ptr_ok(h_ptr) || !ptr_ok(p_ptr) {
+            return None;
+        }
+        ((h_ptr as *const f32).read_unaligned(), (p_ptr as *const f32).read_unaligned())
+    };
+    static N: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+    if N[usize::from(in_vehicle)].fetch_add(1, Ordering::Relaxed) < 12 {
+        tracing::info!(ac = format_args!("{ac:#x}"), flag = flag & 0xff, in_vehicle, heading = ch, pitch = cp, want_heading = h, want_pitch = p, "VR: aim through the camera's heading/pitch springs");
+    }
     (h.is_finite() && p.is_finite()).then_some((h, p))
 }
 
@@ -812,4 +838,58 @@ mod tests {
             assert_eq!(equipped_weapon_hash_in(base), Some(0xd5dc_4865));
         }
     }
+}
+
+/// Local (gta6 workspace, session 28): the skeleton probe's view of the player (`crate::skelprobe`): the local player
+/// object, its ECS handle and each component slot (id, pointer, element size) with the ECS stride.
+pub(crate) fn probe_player() -> Option<(u64, u32, Vec<(usize, u64, u64)>)> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !in_play(base) {
+        return None;
+    }
+    // SAFETY: the 1.0.2.1 image's globals, each pointer checked as elsewhere in this file.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) || ((player + 0x30) as *const u8).read() != ENTITY_TYPE_PED {
+            return None;
+        }
+        let handle = ((player + 0x9c) as *const u32).read_unaligned();
+        let stride = ((base + PED_COMP_STRIDE) as *const u32).read_unaligned() as usize;
+        let comps = (0..stride.min(512)).filter_map(|id| ped_comp_with_size(base, handle, id).map(|(p, n)| (id, p, n))).collect();
+        Some((player, handle, comps))
+    }
+}
+
+pub(crate) fn probe_ptr_ok(at: u64) -> bool {
+    ptr_ok(at)
+}
+
+/// Local (gta6 workspace, session 29): the local player's pose holder (`*(ped component 0x6 + 0x898)`, the title's
+/// animated skeleton: `larp_gpu::vr::skel`) and the address of its entity transform (player object + 0x40: rows x, y, z
+/// axes, then position).
+pub(crate) fn player_pose() -> Option<(u64, u64)> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 || !in_play(base) {
+        return None;
+    }
+    // SAFETY: as `probe_player`.
+    unsafe {
+        let player = ((base + LOCAL_PLAYER) as *const u64).read_unaligned();
+        if !ptr_ok(player) || ((player + 0x30) as *const u8).read() != ENTITY_TYPE_PED {
+            return None;
+        }
+        let handle = ((player + 0x9c) as *const u32).read_unaligned();
+        let (c6, n) = ped_comp_with_size(base, handle, 6)?;
+        if n < 0x8a8 {
+            return None;
+        }
+        let p = ((c6 + 0x898) as *const u64).read_unaligned();
+        ptr_ok(p).then_some((p, player + 0x40))
+    }
+}
+
+/// Session 33 (doors): the image base when the title is in play (the door probe and door code read the title's globals).
+pub(crate) fn play_base() -> Option<usize> {
+    let base = BASE.load(Ordering::Acquire);
+    (base != 0 && in_play(base)).then_some(base)
 }

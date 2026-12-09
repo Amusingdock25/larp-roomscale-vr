@@ -1,0 +1,165 @@
+# VR mod (unofficial) on top of larp
+
+Room-scale VR for the Xbox Series build **1.0.2.1** of Grand Theft Auto VI, running on Linux through
+[larp](https://github.com/larpcity/larp) (a VIctory-derived compatibility layer) under Proton, with an OpenXR headset
+through [Monado](https://monado.freedesktop.org/). Tested with a Valve Index on CachyOS (KDE Plasma, Wayland) and an
+AMD RX 7900 XTX (RADV).
+
+> **Unofficial fan project.** Not affiliated with, endorsed by or supported by Rockstar Games, Take-Two Interactive,
+> the larp project or the VIctory project. **This repository contains no game files, no game code, no game assets and
+> no keys.** You need your own copy of the game that you own. This project does not explain or help with obtaining,
+> dumping or decrypting it, and issues asking for that will be closed. Single-player only.
+
+## How it works, and why you need nothing from anyone else
+
+- **Your exe is never modified.** larp loads your own `game_scarlett_master.exe` and the VR code hooks it **in memory
+  while it runs**. Nothing in your game folder is written (the sandbox mounts it read-only).
+- **What the mod ships about the game** is the kind of thing mods normally carry: a list of addresses (where the camera,
+  skeleton and player data live in build 1.0.2.1; `crates/larp-game/src/title_offsets.rs`), a few field offsets, and
+  short byte patterns that find those addresses again (`tools/sigscan-patterns.json`). No code, text, shaders, models
+  or other data from the game are included.
+- **`tools/verify-exe.sh` checks your own exe locally.** It finds every address the mod uses in *your* copy by those
+  patterns, requires exactly one match each, and confirms they are the addresses built into the mod. It reads your
+  exe and writes only `data/larp/cache/title-offsets.txt` (addresses plus your exe's hash). Nothing is downloaded or
+  sent anywhere. The reverse engineering behind the addresses was done once by the authors; you do not need any
+  reverse-engineering tools.
+- **Hash-gated.** larp only runs builds it knows (it checks the exe's BLAKE3), and the offsets file is only used if its
+  hash is the hash of the exe being run, so a file made for another build can never move a hook.
+- **Sandboxed, no network.** The game runs in a bubblewrap sandbox with an empty network namespace (no internet, no
+  D-Bus, no X11, no Steam IPC, no access to your home folder). `tools/sandbox-selftest.sh` proves it. Monado and WayVR
+  get their own no-network sandboxes too.
+
+## What you need
+
+| | Where it goes (all inside `vr-mod/`, ignored by git) | Where to get it |
+|---|---|---|
+| **Your own game folder**, build 1.0.2.1, with `game_scarlett_master.exe` beside the game's other files | `vr-mod/game` (a link to your folder), or `GAME_DIR=/path` | your own copy |
+| Linux with Wayland, bubblewrap, python3, git; AMD GPU with Mesa/RADV recommended (16 GB+ VRAM) | system | your distro |
+| `proton-cachyos-native` (CachyOS package; another path: `PROTON_SRC=`) + a C toolchain for the wineserver build | system | CachyOS repos |
+| vkd3d-proton: `d3d12.dll`, `d3d12core.dll` (x64; tested: Proton Experimental 11.0-20261112) | `vr-mod/deps/vkd3d-proton/` | your Proton Experimental install (`files/lib/wine/vkd3d-proton/x86_64-windows`) or a [vkd3d-proton release](https://github.com/HansKristian-Work/vkd3d-proton/releases) |
+| Microsoft `d3dcompiler_47.dll`, `dxil.dll` (x64) | `vr-mod/deps/ms-d3d/` | the Windows SDK, e.g. the `Microsoft.Windows.SDK.CPP` NuGet package, `c/Redist/D3D/x64/` (tested 10.0.28000.2705) |
+| AMD FidelityFX SDK 4.1.1 DLLs: `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` (signed) | `vr-mod/deps/fidelityfx/` | AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) release, or a game that ships 4.1.1 |
+| DirectXShaderCompiler for Linux: `dxc`, `libdxcompiler.so`, `libdxil.so` (1.9) | `vr-mod/deps/dxc/` | a [DirectXShaderCompiler release](https://github.com/microsoft/DirectXShaderCompiler/releases) (linux archive, `bin/` + `lib/`) |
+| rustup + `cargo install --locked cargo-xwin` | `~/.cargo`, `~/.rustup` | rustup.rs |
+| `b3sum` (for `verify-exe.sh`'s hash) | system | `pacman -S b3sum` |
+| OpenXR headset (Valve Index tested; Lighthouse via your SteamVR install or libsurvive) | | |
+
+The third-party DLLs are not in this repository because their licences do not allow us to redistribute them; you
+fetch your own copies. The checksums of the tested versions are at the end of this file.
+
+## Setup (once)
+
+From the repository root:
+
+```sh
+cd vr-mod
+ln -s /path/to/your/game-folder game          # or export GAME_DIR=/path/to/your/game-folder
+# put the DLLs and dxc into deps/ as in the table above
+tools/verify-exe.sh                           # must end with "OK: your exe matches ..."
+tools/build-wineserver.sh                     # Wine's server with the view-tree patch (big speed-up), then:
+tools/setup-proton.sh                         # a patched copy of proton-cachyos in deps/ (no FSR download, no Steam stub)
+tools/build-larp.sh                           # larp with the VR mod -> ../target/x86_64-pc-windows-msvc/release/larp.exe
+tools/build-monado.sh                         # the OpenXR runtime, from source
+tools/build-wayvr.sh                          # optional: desktop overlay in VR
+tools/sandbox-selftest.sh                     # must print ALL PASS
+cp vr.conf.example data/larp/vr.conf          # optional: your settings (mkdir -p data/larp first)
+```
+
+Re-run `tools/build-wineserver.sh && tools/setup-proton.sh` after every proton-cachyos package update (the server
+protocol must match). The build, Monado and WayVR steps clone and fetch sources from their public git repositories;
+everything else runs offline.
+
+## Play
+
+```sh
+HEADSET=1 tools/vr.sh            # terminal 1: Monado (+ WayVR); leave it running
+VR=1 tools/run.sh                # terminal 2: the game in VR
+# or both at once:  HEADSET=1 tools/vr.sh play
+```
+
+Without `HEADSET=1`, Monado runs a simulated headset in a window (for testing). `tools/run.sh` without `VR=1` plays
+flat. The first start compiles shaders for a long time; later starts are fast. Logs: `data/larp/logs/latest.txt`.
+
+`VR=1` defaults: FSR upscaling at "performance" (it also gives the depth used for the second eye), FSR frame
+generation, 2560x1440, the game's motion blur off. The desktop window shows a steady 16:9 spectator view.
+
+In the headset: stand or sit; about 2 s after play starts the view recentres where you look (F9 recentres again).
+
+**VR settings menu:** hold the centre of the left trackpad for half a second (Touch/WMR: the Menu button; keyboard:
+F1). Point with either hand and pull the trigger. Changes apply at once and are remembered
+(`data/larp/cache/vr-settings.txt`). Pages: comfort, view, controls, guns, body, controller diagrams for each hand, and
+Reset: recentre and **calibrate height** (stand or sit the way you play, then Do it). A short press of the trackpad
+centre pauses the game. Look at the back of your left wrist for a small controls card.
+
+### Controls (Valve Index)
+
+| | left controller | right controller |
+|---|---|---|
+| stick | move (click: sprint) | turn; **down** = weapon wheel (point at a slot, let go), **up** = cover |
+| trigger | aim (where your right hand points: laser) / brake | shoot / accelerate |
+| grip | grab the car's steering wheel (turn it like a real one) | the same |
+| A / B | melee / interact (get in and out of cars) | jump / crouch, reload |
+| trackpad | d-pad (up: phone), centre: pause (hold: VR settings menu) | hold: first/third person |
+
+On-screen prompts name these buttons: `RA`/`RB` = right A/B, `LA`/`LB` = left A/B, `Rv`/`R^` = right stick down/up
+(Oculus Touch or WMR controllers: `LARP_PROMPTS=xbox` for the stock Xbox pictures).
+
+Gestures: swing a fist to punch; bring the left hand up to the gun from below to reload; hold the left hand ahead of
+the right for a two-handed aim; squeeze the right grip at your right hip to draw the pistol (again to put it away);
+punch a locked car's window to smash it; to hotwire, hold both hands together under the steering wheel, squeeze both
+grips and twist. The game's interface sits on a panel in front of you that follows lazily; cutscenes, cinematic
+cameras, loading and menus play on a big screen in a dark room. Getting in/out of cars, vaults and falls fade the view
+briefly (comfort). The character's chest turns with you past ~40 degrees, the gun lies on your aim with the laser from
+its muzzle, and each shot kicks the gun with a pulse in the controller. Car doors by hand are in the menu as an
+experiment, off by default.
+
+### Settings outside the menu
+
+`data/larp/vr.conf` (template `vr.conf.example`): one `KEY=value` per line, parsed, never run. Values saved from the
+menu win over the file; a variable on the command line wins over both. Examples: `VICTORY_VR_BLINK=0` (no comfort fade),
+`VICTORY_VR_SNAP=30` (snap turn), `VICTORY_VR_VIGNETTE=0.6`, `VICTORY_VR_HUD=head`, `VICTORY_VR_WHEEL_GAIN=0.7`,
+`VICTORY_VR_EYE_OFFSET=-0.05`, `VICTORY_VR_SCREEN_BLUR=1`, `FG=0` (no frame generation: less latency).
+
+## Troubleshooting
+
+- `verify-exe.sh` fails: your exe is not build 1.0.2.1 (or is damaged). See "Other builds".
+- "monado-service is not running": start `tools/vr.sh` first and wait for "Monado up".
+- larp crashes or hangs on the loading screen in the first minutes of a few % of launches: `run.sh` relaunches it
+  automatically (twice at most; `NORETRY=1` turns that off).
+- Output sizes with a 4:3 aspect crash the game at start: keep a 16:9 `LARP_RESOLUTION`.
+- Black 3D world: the Microsoft D3D DLLs are missing or the wrong version.
+
+## Other builds
+
+The addresses are those of build 1.0.2.1. larp itself only runs builds in its own table, so other builds are not
+supported. `tools/verify-exe.sh` on another build prints which addresses it could not find. If you have the
+skills to find them in your own copy, new byte patterns are welcome as contributions: send addresses and patterns
+(as in `tools/sigscan-patterns.json`: short, the minimum unique run of instructions), never code, text or data copied
+out of the game.
+
+## Building the interface assets
+
+`crates/larp-gpu/src/vr/ui_font.bin` (Noto Sans, SIL OFL 1.1, baked at the drawn sizes) and `ui_icons.bin`
+(controller diagrams drawn by script) are generated: `python3 tools/vr-ui-atlas.py` (needs Pillow and the Noto fonts
+in `/usr/share/fonts/noto`) and `python3 tools/vr-ui-icons.py`.
+
+## Sandbox
+
+`tools/lib/sandbox.sh` is the whole sandbox definition (read it; it is short). The game process gets: read-only
+`/usr`, `/etc`, `/sys`, your game folder, the Proton copy and `data/larp/bin`; read-write only `data/larp/*`; the GPU,
+`/dev/ntsync`, controllers; the Wayland socket and PipeWire; with `VR=1` also Monado's socket. No network namespace
+is shared. Re-run `tools/sandbox-selftest.sh` after changing it.
+
+## Licence and credits
+
+GPL-3.0-or-later, like larp (see `../LICENSE`). Third-party notices: `NOTICE.md`.
+
+## Checksums of the tested third-party files (SHA-256)
+
+```
+02297beedd285e822d3a64f314cf00faf378dcec0edc47ff0c4dd71b3a8c2f18  amd_fidelityfx_framegeneration_dx12.dll
+e2d85aa05a9bd9ed8b38935fdf5199372cca6f74c12015143bb6f945ee1608aa  amd_fidelityfx_loader_dx12.dll
+d0dcccc74a43c44ba435b7a369b456e0970d8a4464e4bd683119b374f2c9fb46  amd_fidelityfx_upscaler_dx12.dll
+fc2bbef02509fb11c334cc96dd211f64def94bb7b4eb82082a4808e6e0549543  d3d12.dll       (vkd3d-proton, Proton Experimental 11.0-20261112)
+9356501320114773be279506644aabd9a1717ff451d480ac802a4fd4e94b2576  d3d12core.dll
+```

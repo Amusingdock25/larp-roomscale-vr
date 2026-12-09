@@ -16,6 +16,8 @@
 //! `present` (swap chain).
 
 mod submitzones;
+/// gta6 workspace (session 26): the VR port (`VICTORY_VR_XR=1`).
+pub mod vr;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;

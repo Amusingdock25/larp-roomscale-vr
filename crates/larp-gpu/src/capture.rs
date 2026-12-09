@@ -111,6 +111,9 @@ pub(crate) fn listed(n: u64) -> bool {
 /// stays empty.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
+    if picture_only() {
+        return;
+    }
     use std::io::Write;
     let window = crate::queue::presented() + 1;
     let frame = recorded(window).unwrap_or(window);
@@ -459,9 +462,18 @@ fn dumped(window: u64) -> bool {
     static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // `recorded` first: its `listed` is what finds the file.
     recorded(window).is_some_and(|frame| {
-        folder().is_some()
+        !picture_only()
+            && folder().is_some()
             && (on_demand(frame) || *ALL.get_or_init(|| larp_core::switch::on("LARP_DUMP_TARGETS")))
     })
+}
+
+/// Local (gta6 workspace, session 28): `LARP_CAPTURE_PICTURE=1`: a capture saves the picture shown only (no targets,
+/// no operations), so the title does not stand for seconds (scripted VR checks keep their timing).
+#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+pub(crate) fn picture_only() -> bool {
+    static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("LARP_CAPTURE_PICTURE").is_ok_and(|v| v == "1"))
 }
 
 #[cfg(feature = "diagnostics")]

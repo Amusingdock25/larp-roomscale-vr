@@ -9842,6 +9842,11 @@ impl Host {
     /// reads the texture the title presents and textures of the caller's
     /// own, and writes those and the swap chain's buffer: nothing a flight
     /// lands, so it is no flight and nothing settles for it.
+    /// The graphics queue (the VR port's fences wait and signal on it).
+    pub(crate) fn graphics_queue(&self) -> ID3D12CommandQueue {
+        self.queues[crate::queues::GRAPHICS].clone()
+    }
+
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
@@ -14729,6 +14734,9 @@ impl Host {
         frame: u64,
     ) -> Option<bool> {
         let _zone = larp_tracy::zone!("present: copy and Present");
+        // VR (session 26): this frame's depth and head pose, for the eyes of every picture shown of it.
+        crate::vr::eyes::frame_presented(frame);
+        let vr_eyes = crate::vr::eyes::wanted();
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
@@ -14860,7 +14868,8 @@ impl Host {
             // read back at once (a saved or listed frame): then a list of
             // its own, one whose last flight has finished or a new one.
             let mut air = 0;
-            let slot = if late() && !read_now {
+            // VR: the present's list is sent at once (the XR thread's fence follows it).
+            let slot = if late() && !read_now && !vr_eyes {
                 let finished = FINISHED.load(Ordering::Acquire);
                 air = p.ahead.iter().filter(|(_, flown)| *flown > finished).count() as u64;
                 p.ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
@@ -14910,6 +14919,17 @@ impl Host {
                     crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
                 }
             }
+            // VR (gta6 session 26): both eyes from the picture and its interface plane (copies of
+            // ours); the window keeps the flat picture unless `VICTORY_VR_MIRROR=eye` (the left eye;
+            // `VICTORY_VR_MIRROR_EYE=alt`: eyes alternate every 120 frames, for checks).
+            // gta6 session 32: the window shows the spectator view by default (`VICTORY_VR_MIRROR=flat`: the picture).
+                let mirror = crate::vr::eyes::mirror_mode() != 0;
+            if vr_eyes && mirror && state != D3D12_RESOURCE_STATE_COPY_DEST {
+                to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+            }
+            let vr_drawn = vr_eyes
+                && crate::vr::eyes::record_plain(self, list, shown, over.first().map(|p| (p.0, p.1)), format, mirror.then_some(&back));
+            let drawn = drawn || (vr_drawn && mirror);
             let capture = crate::capture::wanted(frame)
                 .then(|| {
                     if drawn {
@@ -14946,6 +14966,9 @@ impl Host {
                     0
                 }
             };
+            if vr_drawn {
+                crate::vr::xr::submitted(&self.graphics_queue());
+            }
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {

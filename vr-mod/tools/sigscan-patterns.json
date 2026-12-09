@@ -1,0 +1,226 @@
+{
+ "format": 1,
+ "note": "Byte patterns for the title's VR code addresses and globals, generated from build 1.0.2.1 with objdump; '??' = wildcard (relocated displacement). 'start': the match is the target; 'rip': the match holds an instruction that reads the target RIP-relative (target = match + ref_end + int32 at disp_at).",
+ "build": {
+  "label": "Xbox Series master (1.0.2.1)",
+  "exe_blake3": "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93"
+ },
+ "entries": [
+  {
+   "name": "cam_frame_setup",
+   "rva": "0xa81940",
+   "pattern": "41 57 41 56 56 57 53 48 81 ec 00 01 00 00 c5 f8 29 bc 24 f0 00 00 00 c5 f8 29 b4 24 e0 00 00 00 e8 ?? ?? ?? ??",
+   "fixed_bytes": 33,
+   "resolve": "start"
+  },
+  {
+   "name": "cam_update",
+   "rva": "0x4a247e0",
+   "pattern": "41 56 56 57 53 48 83 ec 48 c5 f8 29 74 24 30 4c 89 c6 48 89 d3",
+   "fixed_bytes": 21,
+   "resolve": "start"
+  },
+  {
+   "name": "cam_commit",
+   "rva": "0xf51cb0",
+   "pattern": "56 57 48 81 ec f8 00 00 00 c5 78 29 bc 24 e0 00 00 00 c5 78 29 b4 24 d0 00 00 00 c5 78 29 ac 24 c0 00 00 00 c5 78 29 a4 24 b0 00 00 00 c5 78 29 9c 24 a0 00 00 00 c5 78 29 94 24 90 00 00 00 c5 78 29 8c 24 80 00 00 00 c5 78 29 44 24 70 c5 f8 29 7c 24 60 c5 f8 29 74 24 50 c5 78 28 0d ?? ?? ?? ??",
+   "fixed_bytes": 94,
+   "resolve": "start"
+  },
+  {
+   "name": "auto_center_update",
+   "rva": "0xb69900",
+   "pattern": "56 57 53 48 83 ec 20 48 8b 81 d8 00 00 00 48 89 ce",
+   "fixed_bytes": 17,
+   "resolve": "start"
+  },
+  {
+   "name": "auto_center_call_site",
+   "rva": "0x7c5ee1",
+   "pattern": "e8 ?? ?? ?? ?? 48 89 f9 48 83 c4 28 5b 5d 5f 5e 41 5c 41 5d 41 5e 41 5f e9 ?? ?? ?? ?? cc cc 48 83 ec 28",
+   "fixed_bytes": 27,
+   "resolve": "start"
+  },
+  {
+   "name": "bone_set_local",
+   "rva": "0x4e72ff0",
+   "pattern": "41 57 41 56 56 57 53 48 83 ec 50 48 89 cf 48 8b 49 10",
+   "fixed_bytes": 18,
+   "resolve": "start"
+  },
+  {
+   "name": "bone_obj_from_parent",
+   "rva": "0x4da4e20",
+   "pattern": "41 57 41 56 41 54 56 57 53 48 81 ec d8 00 00 00 c5 78 29 ac 24 c0 00 00 00 c5 78 29 a4 24 b0 00 00 00 c5 78 29 9c 24 a0 00 00 00 c5 78 29 94 24 90 00 00 00 c5 78 29 8c 24 80 00 00 00 c5 78 29 44 24 70 c5 f8 29 7c 24 60 c5 f8 29 74 24 50 48 63 81 d8 01 00 00",
+   "fixed_bytes": 86,
+   "resolve": "start"
+  },
+  {
+   "name": "bone_parent",
+   "rva": "0x4da5a50",
+   "pattern": "4c 8b 41 18 8b 81 d0 01 00 00 48 81 c1 98 01 00 00",
+   "fixed_bytes": 17,
+   "resolve": "start"
+  },
+  {
+   "name": "pose_defrag_fixup",
+   "rva": "0x4f87700",
+   "pattern": "41 57 41 56 41 55 41 54 56 57 55 53 48 83 ec 28 48 8b 71 08 48 85 f6 75 17",
+   "fixed_bytes": 25,
+   "resolve": "start"
+  },
+  {
+   "name": "camera_frame",
+   "rva": "0xa02cf40",
+   "pattern": "c5 f8 28 05 ?? ?? ?? ?? c5 f8 29 01 c3 cc cc cc c5 f8 28 05 ?? ?? ?? ?? c5 f8 29 01 c3 cc cc cc 56 57",
+   "fixed_bytes": 26,
+   "resolve": "rip",
+   "ref_end": 8,
+   "disp_at": 4
+  },
+  {
+   "name": "gameplay_director",
+   "rva": "0x99fece8",
+   "pattern": "48 8b 05 ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc 48 83 ec 28 e8 ?? ?? ?? ?? 84 c0 74 09",
+   "fixed_bytes": 21,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "cine_director",
+   "rva": "0x98c1470",
+   "pattern": "48 8d 0d ?? ?? ?? ?? 48 89 c2 e8 ?? ?? ?? ?? b9 2e 64 02 ef",
+   "fixed_bytes": 12,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "cine_alt_director",
+   "rva": "0x98c1478",
+   "pattern": "48 8b 05 ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc 48 63 d2 41 80 f0 01",
+   "fixed_bytes": 19,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "dominant_director",
+   "rva": "0x98c14e8",
+   "pattern": "48 83 3d ?? ?? ?? ?? 00 0f 84 ?? ?? ?? ?? 48 8b 0d ?? ?? ?? ?? 48 85 c9",
+   "fixed_bytes": 12,
+   "resolve": "rip",
+   "ref_end": 8,
+   "disp_at": 3
+  },
+  {
+   "name": "local_player",
+   "rva": "0xab56e38",
+   "pattern": "48 8b 1d ?? ?? ?? ?? 48 85 db 74 47",
+   "fixed_bytes": 8,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "ped_pool",
+   "rva": "0xabb6918",
+   "pattern": "48 8b 0d ?? ?? ?? ?? 89 c2 81 e2 ff ff 01 00 4c 8b 41 28 41 8b 14 90 c4 62 68 f2 41 30 75 17 25 00 00 fe ff 81 e2 00 00 fe 07 39 c2 75 08 48 83 39 00 b3 01",
+   "fixed_bytes": 48,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "entity_pool_ped",
+   "rva": "0xabbe7d8",
+   "pattern": "4c 8b 05 ?? ?? ?? ?? 31 d2 8a 4e 39",
+   "fixed_bytes": 8,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "ped_comp_stride",
+   "rva": "0xabbeecc",
+   "pattern": "0f af 05 ?? ?? ?? ?? 83 c0 2c 66 83 3c 41 ff 0f 85 ?? ?? ?? ??",
+   "fixed_bytes": 13,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "ped_comp_map",
+   "rva": "0xabbeed8",
+   "pattern": "48 8b 0d ?? ?? ?? ?? 25 ff ff 01 00 0f af 05 ?? ?? ?? ?? 83 c0 2c 66 83 3c 41 ff",
+   "fixed_bytes": 19,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "ped_comp_pools",
+   "rva": "0xabbeee8",
+   "pattern": "48 8b 05 ?? ?? ?? ?? 48 83 b8 c0 02 00 00 00 74 d4 c3 cc cc cc cc cc cc cc cc cc 41 56",
+   "fixed_bytes": 25,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "global_comp_registry",
+   "rva": "0xabbf3b0",
+   "pattern": "48 8d 0d ?? ?? ?? ?? c4 c2 78 f7 c0 4c 69 c8 38 02 00 00 41 8b 44 09 14 85 c0 74 4d 4c 01 c9 44 0f b6 49 79",
+   "fixed_bytes": 32,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "user_pause",
+   "rva": "0xabbe2e0",
+   "pattern": "80 3d ?? ?? ?? ?? 00 48 8b 35 ?? ?? ?? ?? 44 89 c5",
+   "fixed_bytes": 9,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 2
+  },
+  {
+   "name": "sys_pause",
+   "rva": "0x7446278",
+   "pattern": "08 0d ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc cc f6 d1",
+   "fixed_bytes": 14,
+   "resolve": "rip",
+   "ref_end": 6,
+   "disp_at": 2
+  },
+  {
+   "name": "ui_frontend_active",
+   "rva": "0x9848c01",
+   "pattern": "38 05 ?? ?? ?? ?? 74 06 88 05 ?? ?? ?? ?? 48 83 c4 28",
+   "fixed_bytes": 10,
+   "resolve": "rip",
+   "ref_end": 6,
+   "disp_at": 2
+  },
+  {
+   "name": "ui_hud_mgr",
+   "rva": "0x999abd8",
+   "pattern": "48 8b 05 ?? ?? ?? ?? 0f b7 50 28 41 b8 9c 0e 79 2c",
+   "fixed_bytes": 13,
+   "resolve": "rip",
+   "ref_end": 7,
+   "disp_at": 3
+  },
+  {
+   "name": "engine_time_ms",
+   "rva": "0xabbef40",
+   "pattern": "8b 05 ?? ?? ?? ?? 89 86 cc 0e 00 00 48 89 f1",
+   "fixed_bytes": 11,
+   "resolve": "rip",
+   "ref_end": 6,
+   "disp_at": 2
+  }
+ ]
+}
