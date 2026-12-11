@@ -10,6 +10,11 @@ AMD RX 7900 XTX (RADV).
 > no keys.** You need your own copy of the game that you own. This project does not explain or help with obtaining,
 > dumping or decrypting it, and issues asking for that will be closed. Single-player only.
 
+> **Your game progress is stored inside this folder** (`vr-mod/data/larp/saves/`). Deleting or re-cloning the
+> repository deletes it. `tools/run.sh` backs it up outside the folder on every start, but read
+> [Your saves](#your-saves-read-this-before-you-delete-or-reinstall-anything) before you reinstall anything.
+> Coming from plain larp? Your old saves are in larp's own folder, not lost: see the same section.
+
 ## How it works, and why you need nothing from anyone else
 
 - **Your exe is never modified.** larp loads your own `game_scarlett_master.exe` and the VR code hooks it **in memory
@@ -39,7 +44,7 @@ AMD RX 7900 XTX (RADV).
 | vkd3d-proton: `d3d12.dll`, `d3d12core.dll` (x64; tested: Proton Experimental 11.0-20261112) | `vr-mod/deps/vkd3d-proton/` | your Proton Experimental install (`files/lib/wine/vkd3d-proton/x86_64-windows`) or a [vkd3d-proton release](https://github.com/HansKristian-Work/vkd3d-proton/releases) |
 | Microsoft `d3dcompiler_47.dll`, `dxil.dll` (x64) | `vr-mod/deps/ms-d3d/` | the Windows SDK, e.g. the `Microsoft.Windows.SDK.CPP` NuGet package, `c/Redist/D3D/x64/` (tested 10.0.28000.2705) |
 | AMD FidelityFX SDK 4.1.1 DLLs: `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` (signed) | `vr-mod/deps/fidelityfx/` | AMD's [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) release, or a game that ships 4.1.1 |
-| DirectXShaderCompiler for Linux: `dxc`, `libdxcompiler.so`, `libdxil.so` (1.9) | `vr-mod/deps/dxc/` | a [DirectXShaderCompiler release](https://github.com/microsoft/DirectXShaderCompiler/releases) (linux archive, `bin/` + `lib/`) |
+| DirectXShaderCompiler for Linux: `dxc`, `libdxcompiler.so`, `libdxil.so` (1.9) | `vr-mod/deps/dxc/`, **all three side by side** (not in `bin/` and `lib/` subfolders) | a [DirectXShaderCompiler release](https://github.com/microsoft/DirectXShaderCompiler/releases) (Linux archive: take `bin/dxc` and `lib/*.so` out of it) |
 | rustup + `cargo install --locked cargo-xwin` | `~/.cargo`, `~/.rustup` | rustup.rs |
 | `b3sum` (for `verify-exe.sh`'s hash) | system | `pacman -S b3sum` |
 | OpenXR headset (Valve Index tested; Lighthouse via your SteamVR install or libsurvive) | | |
@@ -47,9 +52,48 @@ AMD RX 7900 XTX (RADV).
 The third-party DLLs are not in this repository because their licences do not allow us to redistribute them; you
 fetch your own copies. The checksums of the tested versions are at the end of this file.
 
+## Where every file goes
+
+Everything lives in **one folder, your clone of this repository**. Run every command from `vr-mod/`. Nothing goes in
+your game folder, and nothing goes in Proton's or Steam's folders.
+
+```
+larp-roomscale-vr/                      <- git clone https://github.com/Amusingdock25/larp-roomscale-vr
+├── crates/ ...                         larp's source with the VR mod (you do not touch it)
+├── target/x86_64-pc-windows-msvc/release/larp.exe     <- made by tools/build-larp.sh
+└── vr-mod/                             <- cd here; run everything from here
+    ├── README.md  vr.conf.example  tools/
+    ├── game -> /path/to/your/game      a LINK to your game folder (the folder that directly holds
+    │                                   game_scarlett_master.exe); or set GAME_DIR=/path instead
+    ├── deps/                           you put four folders here; the build scripts make the rest
+    │   ├── vkd3d-proton/   d3d12.dll  d3d12core.dll
+    │   ├── ms-d3d/         d3dcompiler_47.dll  dxil.dll
+    │   ├── fidelityfx/     amd_fidelityfx_loader_dx12.dll  amd_fidelityfx_upscaler_dx12.dll
+    │   │                   amd_fidelityfx_framegeneration_dx12.dll
+    │   ├── dxc/            dxc  libdxcompiler.so  libdxil.so        (flat, no subfolders)
+    │   └── proton-cachyos-victory/  build/  monado/  wayvr/  src/   <- made by the tools/ scripts
+    └── data/larp/                      made on the first start: the game's state
+        ├── vr.conf                     your settings (optional, copy of vr.conf.example)
+        ├── saves/7952987A/saves/       <- YOUR GAME PROGRESS (see "Your saves")
+        ├── prefix/  cache/  vkd3d-cache/  mesa-cache/   Wine prefix and shader caches (can be deleted)
+        └── logs/latest.txt             the last run's log
+```
+
+`deps/`, `data/` and `game` are ignored by git: `git pull` never touches them, but **deleting the clone deletes them**,
+your saves included. Read "Your saves" before you delete anything.
+
+Check the layout in one go (from `vr-mod/`; every line must print a path, none "No such file"):
+
+```sh
+ls game/game_scarlett_master.exe deps/vkd3d-proton/d3d12.dll deps/vkd3d-proton/d3d12core.dll \
+   deps/ms-d3d/d3dcompiler_47.dll deps/ms-d3d/dxil.dll deps/fidelityfx/amd_fidelityfx_loader_dx12.dll \
+   deps/fidelityfx/amd_fidelityfx_upscaler_dx12.dll deps/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll \
+   deps/dxc/dxc deps/dxc/libdxcompiler.so deps/dxc/libdxil.so
+```
+
 ## Setup (once)
 
-From the repository root:
+In order, from the repository root (each step must succeed before the next):
 
 ```sh
 cd vr-mod
@@ -120,7 +164,84 @@ menu win over the file; a variable on the command line wins over both. Examples:
 `VICTORY_VR_SNAP=30` (snap turn), `VICTORY_VR_VIGNETTE=0.6`, `VICTORY_VR_HUD=head`, `VICTORY_VR_WHEEL_GAIN=0.7`,
 `VICTORY_VR_EYE_OFFSET=-0.05`, `VICTORY_VR_SCREEN_BLUR=1`, `FG=0` (no frame generation: less latency).
 
+## Your saves (read this before you delete or reinstall anything)
+
+**Where they are:** `vr-mod/data/larp/saves/7952987A/saves/` inside your clone. That is the only place the VR mod's
+game reads and writes progress (`tools/run.sh` points larp there). Under it: `0009000000000001/<config>/<save>~<hash>/v<N>/`.
+
+**Automatic backups (since 2026-12-11):** every `tools/run.sh` start first copies that folder to
+`~/.local/share/larp-roomscale-vr/save-backups/saves-<date>-<time>/`, **outside the clone**, and keeps the newest 20.
+`SAVE_BACKUP_KEEP=50` keeps more, `SAVE_BACKUP_DIR=/path` puts them elsewhere, `SAVE_BACKUP=0` turns it off. The saves
+are small (about 1 MB).
+
+**How progress gets lost, and how not to lose it:**
+
+- **Deleting the clone, re-cloning it, or `git clean -x`/`-fdx` deletes `vr-mod/data/`, your saves with it.** git
+  does not track them, so git cannot bring them back. To start over, keep `vr-mod/data/larp/saves/` (move it out
+  first, put it back after), or restore from the backups above. `git pull` is safe: it never touches `data/`.
+- **"My saves are gone" after switching from plain larp (flat) or another setup:** they are most likely not gone, they
+  are in that setup's folder. Plain larp keeps them in `%LOCALAPPDATA%\larp\data\7952987A\saves`: on Linux under
+  Proton/Wine that is inside that prefix, `.../drive_c/users/steamuser/AppData/Local/larp/data/7952987A/saves`
+  (or under your Wine user name). Another clone of this repository has its own `vr-mod/data/larp/saves`. Search for
+  them all:
+  ```sh
+  find ~ /mnt /media /run/media -type d -path '*7952987A/saves' 2>/dev/null
+  ```
+  **Deleting a Wine/Proton prefix deletes plain larp's saves**, because they are inside it. Copy them out first.
+- **Moving saves into the VR setup** (the game must not be running): copy the *contents* of the `7952987A/saves`
+  folder you found into `vr-mod/data/larp/saves/7952987A/saves/`, for example
+  ```sh
+  mkdir -p data/larp/saves/7952987A/saves
+  cp -a /path/you/found/7952987A/saves/. data/larp/saves/7952987A/saves/
+  ```
+  The `0009000000000001` folder name is the same in every larp build, so plain larp's saves load as they are. (Saves
+  from the console itself, or from other compatibility layers, are not tested.)
+- **Restoring a backup** (game not running): move the current folder aside, then copy the backup in:
+  ```sh
+  mv data/larp/saves/7952987A/saves data/larp/saves/7952987A/saves.broken
+  cp -a ~/.local/share/larp-roomscale-vr/save-backups/saves-<date>-<time> data/larp/saves/7952987A/saves
+  ```
+- **Before you change your setup, make your own copy:** `cp -a data/larp/saves ~/gta6-saves-$(date +%F)`.
+- **What can be deleted safely** to fix a broken start: `data/larp/prefix/` (Wine prefix, rebuilt on the next start),
+  `data/larp/cache/` (offsets file: re-run `tools/verify-exe.sh`; menu settings `vr-settings.txt` live here too),
+  `data/larp/vkd3d-cache/`, `data/larp/mesa-cache/` (shader caches: the next start compiles for a long time),
+  `data/larp/logs/`, all of `deps/` (re-run the setup steps). **Not** `data/larp/saves/`.
+- **Never type `rm -rf vr-mod/game/`** with the trailing slash: `game` is a link to your real game folder, and the slash
+  makes `rm` go into it. To remove only the link: `rm vr-mod/game` (no slash). Your game folder itself is never written
+  by the mod (the sandbox mounts it read-only).
+
+**Can the mod itself destroy saves?** We checked (2026-12-11): the VR code never opens the save folder. Saving is
+larp's own code, and it is crash-safe: each save is written as a new version folder, flushed to disk, and switched in by
+one rename; a crash, a kill or `run.sh`'s automatic relaunch leaves the previous complete save (at worst the save that
+was being written is missing). The risk was that the saves sat inside the clone without a warning or a backup; that is
+what the backups and this section are for.
+
+## Performance
+
+Measured on the authors' PC (Ryzen 7 9800X3D, RX 7900 XTX 24 GB, RADV; CachyOS) with the `VR=1` defaults (2560x1440,
+FSR performance, FSR frame generation), on Monado's simulated headset, game frame times averaged over 5 s:
+
+| where | game frame | game fps | pictures/s with frame generation (both eyes each) |
+|---|---|---|---|
+| standing still, quiet spot | ~16 ms | ~62 | ~125 |
+| walking around a parking lot | ~18 ms | ~56 | ~110 |
+| jogging through town (street, shops, traffic) | ~21.5-22 ms | ~45-47 | ~90-95 |
+
+So expect about **45-60 game fps** (about 90-120 pictures per second with frame generation), lower in busy streets
+and while driving fast. Not measured yet: short hitches (only 5 s averages are logged) and the real Index compositor's
+own timing. Plain flat larp on the same PC runs at ~14 ms (~70 fps). For less latency at the cost of smoothness:
+`FG=0`. Logs show the times: `grep -a "ms/frame" data/larp/logs/latest.txt | tail` (one line per 5 s).
+
 ## Troubleshooting
+
+- **Cannot delete the folder** ("Permission denied", "Directory not empty"): first make sure nothing still runs from
+  it (close the game and `tools/vr.sh`; `pgrep -af 'larp|wine|monado|wayvr'` must list nothing of it). Some copied files
+  are read-only; give yourself write permission, then delete (saves first! see "Your saves"):
+  `chmod -R u+w vr-mod/deps vr-mod/data && rm -rf vr-mod/deps vr-mod/data`. Do not use `sudo`: nothing here is owned
+  by root, and `sudo rm -rf` with a wrong path does real damage.
+- **Starting over cleanly without losing progress:** copy `vr-mod/data/larp/saves` out, delete or re-clone, run the
+  setup again, copy it back (see "Your saves").
+- Linux only: this mod and its scripts (bubblewrap, Monado, Proton) do not run on Windows.
 
 - `verify-exe.sh` fails: your exe is not build 1.0.2.1 (or is damaged). See "Other builds".
 - "monado-service is not running": start `tools/vr.sh` first and wait for "Monado up".

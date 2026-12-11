@@ -94,6 +94,21 @@ for kv in "${envs[@]}"; do SANDBOX+=(--setenv "${kv%%=*}" "${kv#*=}"); done
 # - the start hang: the game logic runs (larp-hle's "local player unarmed state ... Some(" line) but the picture stays
 #   on the loading screen (under HANG_DRAWS=100 draws a frame) 30 s later. Watched only in a run's first 180 s.
 mkdir -p "$DATA/logs"
+# Your saves live inside this checkout (vr-mod/data/larp/saves, ignored by git): deleting or re-cloning the folder, or
+# `git clean -x`, deletes them. Before every start, copy them OUTSIDE the checkout (SAVE_BACKUP=0: never; the newest
+# SAVE_BACKUP_KEEP=20 copies are kept; SAVE_BACKUP_DIR= another place). vr-mod/README.md "Your saves".
+SAVES="$DATA/saves/7952987A/saves"
+if [ "${SAVE_BACKUP:-1}" = 1 ] && [ -d "$SAVES" ] && [ -n "$(ls -A "$SAVES" 2>/dev/null)" ]; then
+  BACKUPS="${SAVE_BACKUP_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/larp-roomscale-vr/save-backups}"
+  b="$BACKUPS/saves-$(date +%Y%m%d-%H%M%S)"
+  if mkdir -p "$BACKUPS" && cp -a "$SAVES" "$b.tmp" && mv "$b.tmp" "$b"; then
+    echo "saves backed up: $b"
+    ls -1d "$BACKUPS"/saves-2* 2>/dev/null | head -n -"${SAVE_BACKUP_KEEP:-20}" | while IFS= read -r old; do rm -rf -- "$old"; done
+  else
+    echo "WARNING: could not back up your saves to $BACKUPS (SAVE_BACKUP_DIR= another place, SAVE_BACKUP=0 to skip)" >&2
+    rm -rf -- "$b.tmp"
+  fi
+fi
 for try in 0 1 2; do
   stamp=$(date +%Y%m%d-%H%M%S)
   log="$DATA/logs/play-$stamp.txt"
