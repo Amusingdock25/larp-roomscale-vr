@@ -69,6 +69,9 @@ pub const RECOIL: usize = 22;
 pub const SHOT_HAPTIC: usize = 23;
 pub const TORSO_YAW: usize = 24;
 pub const DOORS: usize = 25;
+// Session 38.
+pub const CROUCH: usize = 26;
+pub const MOVE: usize = 27;
 
 pub static TABLE: [Setting; N] = [
     s("VICTORY_VR_BLINK", "Comfort", "Comfort blink", ON_OFF, 1.0),
@@ -186,13 +189,21 @@ pub static TABLE: [Setting; N] = [
         0.8,
     ),
     s("VICTORY_VR_TORSO_YAW", "Body", "Chest turns with your head", ON_OFF, 1.0),
-    s("VICTORY_VR_DOORS", "Controls", "Car doors by hand (experimental)", ON_OFF, 0.0),
+    s("VICTORY_VR_DOORS", "Controls", "Car doors by hand", ON_OFF, 1.0),
+    s("VICTORY_VR_CROUCH", "Body", "Crouch when you crouch", ON_OFF, 1.0),
+    s(
+        "VICTORY_VR_MOVE",
+        "Comfort",
+        "Walking direction",
+        Kind::Choice(&[("The game's camera", "|game"), ("Where you look", "head"), ("Where the left hand points", "hand")]),
+        0.0,
+    ),
 ];
 
 static INIT: Once = Once::new();
 
 /// The number of settings (`TABLE`'s length; `tests` checks it).
-const N: usize = 26;
+const N: usize = 28;
 /// Per setting: the value its defaults file (or the table) gives, and whether the environment sets it.
 static BASE: [AtomicU32; N] = [const { AtomicU32::new(0) }; N];
 static FROM_ENV: [AtomicBool; N] = [const { AtomicBool::new(false) }; N];
@@ -375,5 +386,10 @@ mod tests {
         assert_eq!(parse(&TABLE[HUD_DEPTH], "99"), Some(4.0));
         assert_eq!(TABLE.len(), N);
         assert_eq!(TABLE[WRIST_HELP].key, "VICTORY_VR_HELP");
+        assert_eq!(TABLE[CROUCH].key, "VICTORY_VR_CROUCH");
+        assert_eq!(TABLE[MOVE].key, "VICTORY_VR_MOVE");
+        assert_eq!(parse(&TABLE[MOVE], "head"), Some(1.0));
+        assert_eq!(parse(&TABLE[MOVE], "hand"), Some(2.0));
+        assert_eq!(parse(&TABLE[MOVE], ""), Some(0.0));
     }
 }

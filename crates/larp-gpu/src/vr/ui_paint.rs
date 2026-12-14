@@ -377,7 +377,14 @@ pub enum Row {
 pub const PAGES: [(&str, &[Row]); 8] = [
     (
         "Comfort",
-        &[Row::Set(st::BLINK), Row::Set(st::SNAP), Row::Set(st::VIGNETTE), Row::Set(st::BOB_FILTER), Row::Set(st::LEVEL)],
+        &[
+            Row::Set(st::BLINK),
+            Row::Set(st::SNAP),
+            Row::Set(st::MOVE),
+            Row::Set(st::VIGNETTE),
+            Row::Set(st::BOB_FILTER),
+            Row::Set(st::LEVEL),
+        ],
     ),
     (
         "View",
@@ -412,7 +419,7 @@ pub const PAGES: [(&str, &[Row]); 8] = [
             Row::Set(st::SHOT_HAPTIC),
         ],
     ),
-    ("Body", &[Row::Set(st::HANDS), Row::Set(st::BODY_ARMS), Row::Set(st::TORSO_YAW)]),
+    ("Body", &[Row::Set(st::HANDS), Row::Set(st::BODY_ARMS), Row::Set(st::TORSO_YAW), Row::Set(st::CROUCH)]),
     ("Right hand", &[Row::Diagram(Hand::Right)]),
     ("Left hand", &[Row::Diagram(Hand::Left)]),
     ("Reset", &[Row::Act(Act::Recentre), Row::Act(Act::Calibrate), Row::Act(Act::ResetAll)]),
@@ -638,7 +645,7 @@ pub fn setting_note(s: usize) -> &'static str {
         st::RECOIL => "How hard the gun kicks back and up in your hand on each shot (what you see; the aim is not moved).",
         st::SHOT_HAPTIC => "A sharp pulse in the right controller for every shot fired.",
         st::TORSO_YAW => "Jason's chest turns to follow your head once you look past 40 degrees to the side.",
-        st::DOORS => "Grab a car's door handle and pull to get in, push the inside handle to get out. Not finished: off by default.",
+        st::DOORS => "Grip a car's front door and pull it open to get in; inside, grip the door and push to get out.",
         _ => "",
     }
 }

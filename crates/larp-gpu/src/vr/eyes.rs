@@ -1461,7 +1461,7 @@ pub(crate) fn record(
         }
     }
     super::cam::set_shown(pose, ipd);
-    super::xr::record(device, &host.graphics_queue(), list, [&left, &right], &desc);
+    host.on_graphics_queue(|queue| super::xr::record(device, queue, list, [&left, &right], &desc));
     // SAFETY: as above.
     unsafe {
         list.ResourceBarrier(&[

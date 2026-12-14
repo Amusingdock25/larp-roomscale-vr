@@ -950,6 +950,20 @@ fn apply_inner(p: u64, ent: u64, st: &mut Stats) -> Result<(), bool> {
             _ => None,
         }
     });
+    // Session 38: the shoulders' height in the model, Jason's stance for the crouch (`crouch.rs`).
+    if let (Some(a), Some(b)) = (pos(rig.arms[0].clavicle), pos(rig.arms[1].clavicle)) {
+        super::crouch::note_shoulders(0.5 * (a[2] + b[2]));
+    }
+    // Session 38: the eyes against the mid-shoulders (model forward, up) with the crouch's own correction taken out (the
+    // correction follows them: `crouch.rs`; its forward part is along the view, about the body's forward on foot).
+    if fp
+        && let (Some((f, _)), Some(a), Some(b)) =
+            (*MAP.lock().unwrap_or_else(|e| e.into_inner()), pos(rig.arms[0].clavicle), pos(rig.arms[1].clavicle))
+    {
+        let cam = to_model([f[12], f[13], f[14]]);
+        let (up, fwd) = super::crouch::eye_correction();
+        super::crouch::note_eye_rel(cam[1] - 0.5 * (a[1] + b[1]) - fwd, cam[2] - 0.5 * (a[2] + b[2]) - up);
+    }
     if env_str("VICTORY_VR_ARMS_EYE_LOG").is_some_and(|v| v == "1") {
         tracing::info!(?eye_above, t = super::since_start(), "VR body: eyes above the shoulders");
     }

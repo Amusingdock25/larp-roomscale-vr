@@ -113,6 +113,7 @@ pub fn recentred(orientation: [f32; 4], position: [f32; 3]) -> ([f32; 4], [f32; 
             at[1] += env_f32("VICTORY_VR_HEIGHT_TEST", 0.0);
         }
         *r = Some((yaw_of(orientation), at));
+        RECENTRES.fetch_add(1, Relaxed);
         tracing::info!(yaw_deg = yaw_of(orientation).to_degrees(), position = ?at, "VR: recentred");
     }
     let Some((yaw, mut at)) = *r else { return (orientation, position) };
@@ -195,7 +196,28 @@ static SETTLE_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// `VICTORY_VR_SETTLE=<h>,<v>` (seconds; default 10,4; `0` = off): time constants of the reference place's drift onto
 /// the head (horizontal, vertical).
+/// Session 38: recentres so far (the crouch learns the standing height anew after one).
+static RECENTRES: AtomicU32 = AtomicU32::new(0);
+
+pub fn recentres() -> u32 {
+    RECENTRES.load(Relaxed)
+}
+
+/// Session 38: until when the vertical settle is quick (0.4 s): Jason just crouched or stood up because the player did,
+/// so the view's drop is the title's camera now and the head's own drop is taken out at once instead of over 4 s.
+static QUICK_SETTLE: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn settle_quick(for_s: f32) {
+    *QUICK_SETTLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + std::time::Duration::from_secs_f32(for_s));
+}
+
 fn settle() -> (f32, f32) {
+    let (h, v) = settle_base();
+    let quick = (*QUICK_SETTLE.lock().unwrap_or_else(|e| e.into_inner())).is_some_and(|t| Instant::now() < t);
+    if quick && v > 0.0 { (h, v.min(0.4)) } else { (h, v) }
+}
+
+fn settle_base() -> (f32, f32) {
     static S: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
     *S.get_or_init(|| {
         let v: Vec<f32> = std::env::var("VICTORY_VR_SETTLE")
@@ -248,6 +270,25 @@ static HEAD_YAW: AtomicU32 = AtomicU32::new(0);
 
 pub fn set_head_yaw(yaw: f32) {
     HEAD_YAW.store(yaw.to_bits(), Relaxed);
+}
+
+/// Session 38: the left hand's pointing yaw against the game camera (radians, + left) and when it was seen.
+static HAND_YAW: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
+
+/// From `play::update` with the left grip (LOCAL): its handle's direction (grip -z: little finger to thumb, forward in a
+/// natural hold) flattened; a hand held upright (the handle within ~17 deg of vertical) keeps the last yaw.
+pub(crate) fn note_left_grip(orientation: [f32; 4], position: [f32; 3]) {
+    let (q, _) = to_recentred(orientation, position);
+    let f = qrot(q, [0.0, 0.0, -1.0]);
+    if f[0].hypot(f[2]) > 0.3 {
+        *HAND_YAW.lock().unwrap_or_else(|e| e.into_inner()) = Some(((-f[0]).atan2(-f[2]), Instant::now()));
+    }
+}
+
+fn hand_yaw() -> Option<f32> {
+    (*HAND_YAW.lock().unwrap_or_else(|e| e.into_inner()))
+        .filter(|(_, t)| t.elapsed() < std::time::Duration::from_millis(500))
+        .map(|(y, _)| y)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -470,12 +511,25 @@ pub fn pad(left: &mut [f32; 2], right: &mut [f32; 2], sticks_clicked: bool) {
     if !*STICK_PITCH.get_or_init(|| flag("VICTORY_VR_STICK_PITCH", false)) && !super::play::wheel_held() && !super::play::pick_hold() {
         right[1] = 0.0;
     }
-    static HEAD_MOVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *HEAD_MOVE.get_or_init(|| std::env::var("VICTORY_VR_MOVE").is_ok_and(|v| v == "head")) {
-        let yaw = f32::from_bits(HEAD_YAW.load(Relaxed));
+    // Session 38: the walking direction is a live setting (menu Comfort): 0 the game's camera, 1 where you look, 2 where
+    // the left hand points (Alyx's "hand-oriented"); on foot only (in a vehicle the stick's x steers).
+    let yaw = match super::settings::choice(super::settings::MOVE) {
+        1 => Some(f32::from_bits(HEAD_YAW.load(Relaxed))),
+        2 => hand_yaw().or_else(|| Some(f32::from_bits(HEAD_YAW.load(Relaxed)))),
+        _ => None,
+    };
+    if let Some(yaw) = yaw.filter(|_| !super::play::in_vehicle()) {
         let (s, c) = yaw.sin_cos();
         let [x, y] = *left;
         *left = [x * c - y * s, x * s + y * c];
+        if x.hypot(y) > 0.2 {
+            static LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
+            let mut l = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+            if l.is_none_or(|t| t.elapsed().as_secs_f32() >= 2.0) {
+                *l = Some(Instant::now());
+                tracing::info!(mode = super::settings::choice(super::settings::MOVE), yaw_deg = yaw.to_degrees(), stick = ?[x, y], turned = ?*left, "VR: walking direction (+ yaw = left)");
+            }
+        }
     }
     if snap_degrees() > 0.0 {
         let mut s = SNAP.lock().unwrap_or_else(|e| e.into_inner());

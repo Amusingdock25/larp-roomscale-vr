@@ -15,6 +15,7 @@
 pub(crate) mod blink;
 pub(crate) mod cam;
 pub(crate) mod camprobe;
+pub(crate) mod crouch;
 pub mod comfort;
 pub mod doorplay;
 pub mod doors;

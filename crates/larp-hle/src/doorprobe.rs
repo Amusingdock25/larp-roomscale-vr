@@ -23,7 +23,7 @@ const CHUNK_BYTES: usize = 0x1_0000;
 const SCAN_EVERY: Duration = Duration::from_millis(300);
 /// Vehicles farther than this from the player are not reported.
 const RADIUS_M: f32 = 9.0;
-const MAX_NEAR: usize = 6;
+const MAX_NEAR: usize = 64;
 
 /// A vehicle near the player: its handle, its transform rows (x right, y forward, z up, then the position) and its
 /// element address (for logs).
@@ -34,6 +34,26 @@ pub(crate) struct NearVeh {
     pub elem: u64,
     /// The model info pointer (element +0x20).
     pub model: u64,
+    /// The model's bounding box in model space (min xyz, max xyz; session 33 doors-h6), zeros when unreadable.
+    pub bbox: [f32; 6],
+    /// Session 34 (`near2`): a vehicle the title has activated (a full component set, 23-27 components, and a pointer at
+    /// element +0x38). The pool also holds inactive entries next to the player (9-11 components, +0x38 = 0) at
+    /// places where no car is drawn (`near1`: one 0.6 m from the parked car, others 0.5-2.4 m above the ground): no
+    /// doors for those.
+    pub active: bool,
+    /// Seconds this handle has been in every scan since it first came within `RADIUS_M` (session 34 `grab3`: active
+    /// entries also appear at the player's own position, 0.8 m from the body, for ~1.5 s each; the parked car stays).
+    pub age: f32,
+}
+
+/// The bounding box of a vehicle model: min at model +0x30, max at +0x40 (`doorprobe::dump_model_once` and
+/// `tools/check/s33-trace.py`: the 2.14 x 4.67 x 1.32 m car of doors-d17 is x -1.07..1.07, y -2.36..2.31, z -0.34..0.98).
+fn model_box(model: u64) -> [f32; 6] {
+    if model < 0x1_0000 {
+        return [0.0; 6];
+    }
+    let Some(m) = read(model + 0x30, 0x20) else { return [0.0; 6] };
+    [f32_at(&m, 0), f32_at(&m, 4), f32_at(&m, 8), f32_at(&m, 0x10), f32_at(&m, 0x14), f32_at(&m, 0x18)]
 }
 
 struct Cache {
@@ -128,13 +148,15 @@ fn scan(base: usize, player_t: u64) -> (Vec<NearVeh>, (usize, f32), Option<Playe
                 }
                 if d.is_finite() && d < RADIUS_M {
                     let elem = storage + ((idx + k) * esz) as u64;
-                    out.push((d, NearVeh { handle: u32_at(e, 0x9c), rows, elem, model: u64_at(e, 0x20) }));
+                    let model = u64_at(e, 0x20);
+                    out.push((d, NearVeh { handle: u32_at(e, 0x9c), rows, elem, model, bbox: model_box(model), active: u64_at(e, 0x38) != 0, age: 0.0 }));
                 }
             }
         }
         idx += n;
     }
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Active vehicles first (the phantoms must not crowd them out of the `MAX_NEAR`), each group by distance.
+    out.sort_by(|a, b| (!a.1.active).cmp(&!b.1.active).then(a.0.total_cmp(&b.0)));
     (out.into_iter().take(MAX_NEAR).map(|(_, v)| v).collect(), stats, player)
 }
 
@@ -174,6 +196,25 @@ pub(crate) fn nearby() -> Vec<NearVeh> {
     if trace_on() {
         dump_model_once(&near);
     }
+    // Ages, by (model, position within 0.5 m): session 34 `grab7`/`grab8` saw the parked car's handle change every few
+    // seconds at the same place (0x440029, 0x44005e, 0x84008a, ...), so a handle is not the car's identity here. An
+    // entry missing from one scan starts again.
+    static SEEN: Mutex<Vec<(u64, [f32; 3], Instant)>> = Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let mut near = near;
+    let mut next = Vec::with_capacity(near.len());
+    for v in near.iter_mut() {
+        let p = v.rows[3];
+        let first = seen
+            .iter()
+            .find(|s| s.0 == v.model && (0..3).map(|i| (s.1[i] - p[i]).powi(2)).sum::<f32>() < 0.25)
+            .map_or(now, |s| s.2);
+        v.age = now.duration_since(first).as_secs_f32();
+        next.push((v.model, p, first));
+    }
+    *seen = next;
+    drop(seen);
     c.near = near;
     c.stats = (stats.0, stats.1, pose.is_some(), base.is_some());
     c.near.clone()
@@ -286,7 +327,7 @@ pub(crate) fn poll() {
     let near = nearby();
     let (nv, nd, posed, play) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).stats;
     tracing::info!(in_play = play, player_pose = posed, pool_vehicles = nv, nearest_m = nd, near = near.len(), "VR: door probe: scan");
-    for v in near.iter().take(3) {
+    for v in near.iter().take(6) {
         let r = v.rows;
         tracing::info!(
             handle = format_args!("{:#x}", v.handle),
@@ -295,7 +336,16 @@ pub(crate) fn poll() {
             fwd = format_args!("{:.2},{:.2},{:.2}", r[1][0], r[1][1], r[1][2]),
             up = format_args!("{:.2},{:.2},{:.2}", r[2][0], r[2][1], r[2][2]),
             pos = format_args!("{:.2},{:.2},{:.2}", r[3][0], r[3][1], r[3][2]),
+            bbox = format_args!("{:.2?}", v.bbox),
+            active = v.active,
+            age = v.age,
+            model = format_args!("{:#x}", v.model),
             "VR: door probe: vehicle near the player"
         );
+        if let Some(e) = read(v.elem, 0x100) {
+            let words: Vec<String> = (0..0x40).map(|i| format!("{:08x}", u32_at(&e, i * 4))).collect();
+            let comps: Vec<u64> = crate::doorwatch::components(crate::vehicle::play_base().unwrap_or(0), v.handle).iter().map(|c| c.0).collect();
+            tracing::info!(handle = format_args!("{:#x}", v.handle), comps = ?comps, words = %words.join(" "), "VR: door probe: element words");
+        }
     }
 }

@@ -77,6 +77,14 @@ setdef() { local k=${1%%=*}; if [ -n "${!k+x}" ]; then envs+=("$k=${!k}"); else 
 setdef LARP_SKIP_INTRO=1
 # Uncapped (LARP_FRAME_INTERVAL_US= (empty) keeps the game's own 60 fps interval).
 setdef LARP_FRAME_INTERVAL_US=1
+# Uncapped also needs the game's own frame-rate cap lifted: its game clock steps at least 1/cap per frame (30 in the
+# saved settings), so every frame shorter than 33.3 ms moved the world 33.3 ms (the world ran ~1.9x fast in VR, ~2.5x
+# flat). 1000 = the game's "no limit": the step is the real frame time. LARP_FRAME_RATE=30/40/60 caps instead.
+[ "${LARP_FRAME_INTERVAL_US:-1}" = 1 ] && setdef LARP_FRAME_RATE=1000
+# larp's automatic Safe Mode (after a run that did not exit cleanly: frame generation off, a separate pipeline cache, no
+# mods) would silently start VR without frame generation at ~45 ms a frame instead of ~16. Off; this launcher relaunches
+# start crashes itself. LARP_SAFE_MODE=1 asks for it.
+setdef LARP_SAFE_MODE=0
 while IFS='=' read -r k _; do
   case "$k" in LARP_*|VKD3D_*|RADV_*|MESA_*|DXVK_*|PROTON_*|WINE*|VK_*|VICTORY_VR*|XRT_*|OXR_*) setdef "$k=${!k}";; esac
 done < <(env)

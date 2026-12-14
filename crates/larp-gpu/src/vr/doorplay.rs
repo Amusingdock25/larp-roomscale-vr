@@ -12,7 +12,7 @@
 //! above the origin (`VICTORY_VR_DOOR_Z`). These are estimates for a sedan; checked against captures in the session 33
 //! notes (`docs/s33/doors.md`), not measured.
 //!
-//! Switches: `VICTORY_VR_DOORS` (default 0, `1` = the whole gesture; s33 doors-h5), `VICTORY_VR_DOOR_Z`, `VICTORY_VR_DOOR_TEST=1`
+//! Switches: `VICTORY_VR_DOORS` (default 1 since session 34, `0` = off), `VICTORY_VR_DOOR_Z`, `VICTORY_VR_DOOR_TEST=1`
 //! (the scripted check: the right hand walks to the nearest outside handle, squeezes and swings the door 45 deg; then in the
 //! car it walks to the inside handle and pushes; `tools/check/s33-doors.sh`). Any value enables it.
 
@@ -23,8 +23,55 @@ use std::time::Instant;
 use super::doors::{self, Door, Frame, State};
 use super::xr::{BUTTON_Y, Posef, VrPad};
 
-/// The latest scan: (vehicle handle, rows x, y, z, position).
-static VEHICLES: Mutex<Vec<(u32, [[f32; 3]; 4])>> = Mutex::new(Vec::new());
+/// The latest scan: (vehicle handle, rows x, y, z, position, model box min xyz + max xyz).
+static VEHICLES: Mutex<Vec<(u32, [[f32; 3]; 4], [f32; 6])>> = Mutex::new(Vec::new());
+
+/// A car's outside grab zone (session 33 doors-h6): the front door panel, in the CAR's frame (x right, y forward, z up,
+/// origin = the car's transform position): the hand within `lo`..`hi` is at that door. The zone belongs to one car, so a
+/// grab can only be that car's door.
+#[derive(Clone, Copy, Debug)]
+struct Zone {
+    rows: [[f32; 3]; 4],
+    lo: [f32; 3],
+    hi: [f32; 3],
+}
+
+/// Session 33 doors-h6: the model box the zones are measured from when the scan could not read it (a 2.1 x 4.7 x 1.3 m car).
+const BOX_DEFAULT: [f32; 6] = [-1.0, -2.3, -0.35, 1.0, 2.3, 1.0];
+
+/// The front door panel of one car on each side (`VICTORY_VR_DOOR_ZONE`-free: the zone is the panel, not a point):
+/// outside the side surface by 5 cm inside to 25 cm out (the side = the box's own extent on that side), the front door's
+/// span from 12 % of the length behind the centre to 13 % ahead of it, from 35 % to 85 % of the height. The handle (the
+/// target of the scripted test and the swing's reference) is the panel's middle; the hinge is the front edge.
+fn outside_doors(handle: u32, rows: [[f32; 3]; 4], bbox: [f32; 6]) -> Vec<(Door, Zone)> {
+    let bbox = if bbox.iter().all(|v| v.abs() < 1e-6) { BOX_DEFAULT } else { bbox };
+    let (right, fwd, up, pos) = (rows[0], rows[1], rows[2], rows[3]);
+    let (xmin, ymin, zmin, xmax, ymax, zmax) = (bbox[0], bbox[1], bbox[2], bbox[3], bbox[4], bbox[5]);
+    let (len, hgt) = (ymax - ymin, zmax - zmin);
+    let (yc, y_lo, y_hi) = (0.5 * (ymin + ymax), 0.5 * (ymin + ymax) - 0.12 * len, 0.5 * (ymin + ymax) + 0.13 * len);
+    let (z_lo, z_hi) = (zmin + 0.35 * hgt, zmin + 0.85 * hgt);
+    let z_mid = zmin + 0.6 * hgt;
+    let mut out = Vec::with_capacity(2);
+    for s in [-1.0f32, 1.0] {
+        let side_x = if s > 0.0 { xmax } else { xmin };
+        let (x_lo, x_hi) = if s > 0.0 { (side_x - 0.05, side_x + 0.25) } else { (side_x - 0.25, side_x + 0.05) };
+        let local = |x: f32, y: f32, z: f32| add(pos, add(scale(right, x), add(scale(fwd, y), scale(up, z))));
+        let handle_w = local(side_x + 0.08 * s, yc - 0.02 * len, z_mid);
+        let hinge_w = local(side_x, y_hi, z_mid);
+        out.push((
+            Door { vehicle: handle, seat: Some(if s < 0.0 { 0 } else { 1 }), handle: handle_w, hinge: hinge_w, up, open_dir: scale(right, s) },
+            Zone { rows, lo: [x_lo, y_lo, z_lo], hi: [x_hi, y_hi, z_hi] },
+        ));
+    }
+    out
+}
+
+/// The zone test: the hand (world) inside the car's panel, in the car's frame.
+fn in_zone(z: &Zone, hand: [f32; 3]) -> bool {
+    let d = add(hand, scale(z.rows[3], -1.0));
+    let c = [dot(d, z.rows[0]), dot(d, z.rows[1]), dot(d, z.rows[2])];
+    (0..3).all(|i| c[i] >= z.lo[i] && c[i] <= z.hi[i])
+}
 
 /// `VICTORY_VR_DOOR_SWEEP=1` (the handle check): the points along the car's side (car frame y, m) the hand holds in turn.
 /// The sweep's points (car frame y, z; m) with `VICTORY_VR_DOOR_SWEEP_PTS="y,z:y,z:..."` (':' not ';': the shell) (diagnostics; default: the
@@ -79,24 +126,31 @@ struct Live {
     last_log: Option<Instant>,
     /// Frames until the next Y while a door is open enough and the title has not let us in (`doors-d9`).
     retry: u32,
+    /// Where the ped stood at the gesture's last Y (session 34): a retry only when it has not moved since (the title
+    /// ignored the press); once the entry runs the ped moves and no more Y is pressed.
+    y_at: Option<[f32; 3]>,
     test_t0: Option<Instant>,
     test_in: bool,
+    /// The scripted test's door for the current phase (vehicle, slot), chosen once (session 34 `grab1`).
+    test_key: Option<(u32, Option<u8>)>,
     test_done: bool,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
-    state: State { hold: [doors::Hold { door: None, swing: 0.0, was_full: false }; 2], near: [None; 2], entered: false },
+    state: State { hold: [doors::Hold { door: None, vehicle: 0, slot: None, swing: 0.0, was_full: false }; 2], near: [None; 2], entered: false },
     was_in_vehicle: false,
     y_frames: 0,
     last_log: None,
     retry: 0,
+    y_at: None,
     test_t0: None,
     test_in: false,
+    test_key: None,
     test_done: false,
 });
 
 /// Called by larp-hle's input poll with the nearby vehicles (the title's pool, read through `ReadProcessMemory`).
-pub fn set_vehicles(v: Vec<(u32, [[f32; 3]; 4])>) {
+pub fn set_vehicles(v: Vec<(u32, [[f32; 3]; 4], [f32; 6])>) {
     *VEHICLES.lock().unwrap_or_else(|e| e.into_inner()) = v;
 }
 
@@ -106,9 +160,9 @@ pub(crate) fn debug_on() -> bool {
     *O.get_or_init(|| std::env::var("VICTORY_VR_DOOR_DEBUG").is_ok_and(|v| v.trim() != "0"))
 }
 
-/// `VICTORY_VR_DOORS` (default 0 since s33 doors-h5: the handle is not on the drawn handle yet; `1` turns the gesture on).
+/// `VICTORY_VR_DOORS` (default 1 since session 34: the grab zone is the front door panel of an activated, settled car
+/// at the player's height, the hold is keyed by car and door; `0` turns the gesture off). Live (settings.rs, Controls).
 fn on() -> bool {
-    // s33: live (settings.rs), default off.
     super::settings::flag(super::settings::DOORS)
 }
 
@@ -156,19 +210,22 @@ fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
 }
 
 /// The doors of one vehicle (outside: four handles; inside: four inside handles), in the world frame.
-fn doors_of(handle: u32, rows: [[f32; 3]; 4], inside: bool) -> Vec<Door> {
+fn doors_of(handle: u32, rows: [[f32; 3]; 4], inside: bool, bbox: [f32; 6]) -> Vec<Door> {
     let (right, fwd, up, pos) = (rows[0], rows[1], rows[2], rows[3]);
     let z = handle_z();
+    // Session 34: the inside handles on the door itself, 18 cm in from the box's side (was car x +-0.42: 8 cm from the
+    // steering wheel's left grip at (-0.5, +0.23, +0.53) and 20 cm below it, so a low grab on the wheel could exit).
+    let inner = if bbox.iter().all(|v| v.abs() < 1e-6) { 0.85 } else { (0.5 * (bbox[3] - bbox[0]) - 0.18).max(0.6) };
     let mut out = Vec::with_capacity(4);
-    for s in [-1.0f32, 1.0] {
-        for y in [0.25f32, -0.85] {
-            let x = if inside { 0.42 * s } else { handle_x() * s };
+    for (si, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+        for (yi, y) in [0.25f32, -0.85].into_iter().enumerate() {
+            let x = if inside { inner * s } else { handle_x() * s };
             let local = |x: f32, y: f32, z: f32| add(pos, add(scale(right, x), add(scale(fwd, y), scale(up, z))));
             let handle_w = local(x, y, z);
             let hinge_w = local(x, y + 0.6, z);
             out.push(Door {
                 vehicle: handle,
-                seat: None,
+                seat: Some((si * 2 + yi) as u8),
                 handle: handle_w,
                 hinge: hinge_w,
                 up,
@@ -198,10 +255,10 @@ static HINT: Mutex<Vec<([f32; 3], [f32; 3])>> = Mutex::new(Vec::new());
 /// Within this distance of a handle (m) the hand shows the hint and the grip grabs.
 pub const HINT_M: f32 = 0.25;
 
-/// `VICTORY_VR_DOOR_HINT` (default 1): the ring at a handle that a hand is near.
+/// `VICTORY_VR_DOOR_HINT` (default 0 since doors-h6: haptics are the affordance; `1` = the ring at a handle a hand is near).
 pub(crate) fn hint_on() -> bool {
     static O: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *O.get_or_init(|| std::env::var("VICTORY_VR_DOOR_HINT").map_or(true, |v| v.trim() != "0"))
+    *O.get_or_init(|| std::env::var("VICTORY_VR_DOOR_HINT").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The hint's capsules (local space): a ring of 12 short capsules, radius 3.5 cm, in the plane facing the eye.
@@ -254,13 +311,38 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
     if live.was_in_vehicle != in_vehicle {
         live.state = State::default();
         live.was_in_vehicle = in_vehicle;
+        // Session 34 `grab14`: a Y still held (or retried) across the seat change read as "get out" 1.4 s after the
+        // entry; nothing pressed by the gesture survives a seat change.
+        live.y_frames = 0;
+        live.retry = 0;
+        live.y_at = None;
     }
-    let near: Vec<(u32, [[f32; 3]; 4])> = VEHICLES.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // Nearest first (the scan sorts by distance): in a vehicle that is the one we sit in.
+    let vehs: Vec<(u32, [[f32; 3]; 4], [f32; 6])> = VEHICLES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let near: Vec<(u32, [[f32; 3]; 4])> = vehs.iter().map(|&(h, r, _)| (h, r)).collect();
+    // Nearest first (the scan sorts by distance): in a vehicle that is the one we sit in. Outside: each car's front
+    // door panels (`outside_doors`); a grab takes the car whose panel the hand is in (`hit_for`), never another.
+    let mut zones: Vec<Option<Zone>> = Vec::new();
     let doors: Vec<Door> = if in_vehicle {
-        near.first().map(|&(h, r)| doors_of(h, r, true)).unwrap_or_default()
+        vehs.first().map(|&(h, r, b)| doors_of(h, r, true, b)).unwrap_or_default().into_iter().map(|d| { zones.push(None); d }).collect()
     } else {
-        near.iter().flat_map(|&(h, r)| doors_of(h, r, false)).collect()
+        let mut v = Vec::new();
+        // Session 34 (`near3`): the pool lists entries that are not drawn cars; a car's door panel is offered only when
+        // its box is car-shaped (height 0.9-3.5 m, length 2.5-9 m, origin not at the roof) and its handle is within
+        // 0.5 m of the player's hip height (the ped origin; the handle sat 0.18 m below it on the motorway save's car).
+        let hip = super::skel::entity_pos().map(|p| p[2]);
+        for &(h, r, b) in &vehs {
+            let (len, hgt) = (b[4] - b[1], b[5] - b[2]);
+            let boxed = b.iter().all(|x| x.abs() < 1e-6) || ((0.9..3.5).contains(&hgt) && (2.5..9.0).contains(&len) && b[5] > 0.3);
+            let handle_z = r[3][2] + r[2][2] * (b[2] + 0.6 * hgt);
+            if !boxed || hip.is_some_and(|z| (handle_z - z).abs() > 0.5) {
+                continue;
+            }
+            for (d, z) in outside_doors(h, r, b) {
+                v.push(d);
+                zones.push(Some(z));
+            }
+        }
+        v
     };
     let eye = super::skel::eye_world();
     // Session 33 doors (`VICTORY_VR_DOOR_SWEEP=1`, the handle check): the right hand holds still (no squeeze, no Y) at
@@ -297,14 +379,30 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
             if live.test_in != in_vehicle {
                 live.test_in = in_vehicle;
                 live.test_t0 = None;
+                live.test_key = None;
             }
-            let t0 = *live.test_t0.get_or_insert_with(Instant::now);
-            let t = t0.elapsed().as_secs_f32();
-            let nearest = |d: &[Door]| -> Option<Door> {
-                d.iter()
+            // (session 34 `grab18`: a clock started in the cinematic was past the squeeze when the doors came: the
+            // approach starts again whenever 4.5 s pass without a hold)
+            let holding = live.state.hold.iter().any(|h| h.door.is_some());
+            if live.test_t0.is_some_and(|t0| t0.elapsed().as_secs_f32() > 4.5) && !holding {
+                live.test_t0 = Some(Instant::now());
+                live.test_key = None;
+            }
+            live.test_t0.get_or_insert_with(Instant::now);
+            // (session 34 `grab15`: the clock started in a 0.5 s gap of the save's idle cinematic, before any door was
+            // offered, and the test ran out on no door: a door that is not offered restarts the phase)
+            if live.test_key.is_some_and(|k| !doors.iter().any(|d| (d.vehicle, d.seat) == k)) {
+                live.test_key = None;
+                live.test_t0 = Some(Instant::now());
+            }
+            let t = live.test_t0.map_or(0.0, |t0| t0.elapsed().as_secs_f32());
+            let key = *live.test_key.get_or_insert_with(|| {
+                doors
+                    .iter()
                     .min_by(|a, b| doors::reach(a, eye).total_cmp(&doors::reach(b, eye)))
-                    .copied()
-            };
+                    .map_or((0, Some(255)), |d| (d.vehicle, d.seat))
+            });
+            let nearest = |d: &[Door]| -> Option<Door> { d.iter().find(|d| (d.vehicle, d.seat) == key).copied() };
             // the test's hand: a world target, placed in the controller's raw local space
             let mut put = |grips: &mut [Option<Posef>; 2], w: [f32; 3], grab: f32| {
                 if let Some(local) = super::skel::world_to_local(w) {
@@ -353,6 +451,21 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
         let g = grips[h]?;
         Some((to_world_hand(g)?, pad.grab[h]))
     });
+    // The door each hand is in (a grab's door): inside the car the old reach to the inside handles; outside the car's
+    // front door panel the hand is in (the nearest panel when two overlap; never a car the hand is not in).
+    let hits: [Option<usize>; 2] = std::array::from_fn(|h| {
+        let (p, _) = hands[h]?;
+        if in_vehicle {
+            doors.iter().enumerate().filter(|(_, d)| doors::reach(d, p) < doors::REACH_M).min_by(|a, b| doors::reach(a.1, p).total_cmp(&doors::reach(b.1, p))).map(|(i, _)| i)
+        } else {
+            doors
+                .iter()
+                .enumerate()
+                .filter(|(i, d)| zones[*i].is_some_and(|z| in_zone(&z, p)) && doors::reach(d, p).is_finite())
+                .min_by(|a, b| doors::reach(a.1, p).total_cmp(&doors::reach(b.1, p)))
+                .map(|(i, _)| i)
+        }
+    });
     // Session 33 doors trace (`VICTORY_VR_DOOR_TRACE=1`, every 50 ms): the nearest car (rows, position), the player, the
     // title's hands and ours, all in the CAR's frame (x right, y forward, z up, origin = the car's transform position).
     if trace_on() {
@@ -391,20 +504,34 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
         };
         *MARKS.lock().unwrap_or_else(|e| e.into_inner()) = marks;
     }
-    let Live { state, y_frames, last_log, retry, .. } = &mut *live;
+    let Live { state, y_frames, last_log, retry, y_at, .. } = &mut *live;
     // Diagnostics (`VICTORY_VR_DOOR_DEBUG=1`, once in 2 s): the eye and the hands in the world, against the handles.
-    if debug_on() && last_log.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0) {
+    // (its own clock: sharing `last_log` hid the "pulled far enough" lines in session 34 `grab2`)
+    static FRAME_LOG: Mutex<Option<Instant>> = Mutex::new(None);
+    let due = debug_on() && {
+        let mut frame_log = FRAME_LOG.lock().unwrap_or_else(|e| e.into_inner());
+        let due = frame_log.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0) && eye.is_some();
+        if due {
+            *frame_log = Some(Instant::now());
+        }
+        due
+    };
+    if due {
         if let Some(eye) = eye {
-            *last_log = Some(Instant::now());
+            let cars: Vec<String> = doors
+                .iter()
+                .map(|d| format!("{:#x}@{:.1},{:.1},{:.1}", d.vehicle, d.handle[0], d.handle[1], d.handle[2]))
+                .collect();
             tracing::info!(
                 eye = ?eye.map(|v| (v * 100.0).round() / 100.0),
                 doors = doors.len(),
+                handles = %cars.join(" "),
                 in_vehicle,
                 "VR: door: frame"
             );
         }
     }
-    let f: Frame = doors::step(state, &doors, hands);
+    let f: Frame = doors::step(state, &doors, hands, hits);
     for h in 0..2 {
         if f.tick[h] {
             super::xr::pulse(h, 0.3, 20);
@@ -418,26 +545,40 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
     }
     if let Some(i) = f.enter {
         *y_frames = 12;
+        *y_at = super::skel::entity_pos();
         for h in 0..2 {
             super::xr::pulse(h, 0.6, 80);
         }
         if last_log.is_none_or(|t| t.elapsed().as_secs_f32() > 0.5) {
             *last_log = Some(Instant::now());
-            tracing::info!(door = i, in_vehicle, doors = doors.len(), "VR: door: pulled far enough, the title's entry (Y)");
+            let car = doors.get(i).map_or(0, |d| d.vehicle);
+            tracing::info!(door = i, car = format_args!("{car:#x}"), in_vehicle, doors = doors.len(), "VR: door: pulled far enough, the title's entry (Y)");
         }
     }
     // The title ignored the first Y in `doors-d9` (it came as a cinematic ended): while the door is open enough and we
     // are still outside, Y is pressed again about once a second, until we are in (or the hand lets go).
     let open = (0..2).any(|h| state.hold[h].door.is_some() && state.hold[h].swing >= doors::MAX_DEG * doors::ENTER_OPEN);
-    if open && !in_vehicle && !super::play::cinematic() {
+    let ped = super::skel::entity_pos();
+    let still = match (*y_at, ped) {
+        (Some(a), Some(b)) => (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>() < 0.05 * 0.05,
+        _ => false,
+    };
+    if open && !in_vehicle && !super::play::cinematic() && still {
         if *retry == 0 {
-            *y_frames = (*y_frames).max(12);
-            *retry = 60;
+            *retry = 75;
         } else {
             *retry -= 1;
+            if *retry == 0 {
+                *y_frames = (*y_frames).max(12);
+                *y_at = ped;
+                tracing::info!("VR: door: the title did not start the entry: Y again");
+            }
         }
     } else {
         *retry = 0;
+        if !still {
+            *y_at = None;
+        }
     }
     if *y_frames > 0 {
         *y_frames -= 1;
@@ -446,7 +587,8 @@ pub(crate) fn update(pad: &mut VrPad, grips: &mut [Option<Posef>; 2], wheel_hand
     static LAST_HOLD: AtomicU32 = AtomicU32::new(0);
     let held = (state.hold[0].door.is_some() as u32) | ((state.hold[1].door.is_some() as u32) << 1);
     if LAST_HOLD.swap(held, Relaxed) != held && held != 0 {
-        tracing::info!(held, in_vehicle, "VR: door: handle grabbed");
+        let car = (0..2).find_map(|h| state.hold[h].door.and_then(|i| doors.get(i)).map(|d| d.vehicle)).unwrap_or(0);
+        tracing::info!(held, car = format_args!("{car:#x}"), in_vehicle, "VR: door: handle grabbed");
     }
 }
 

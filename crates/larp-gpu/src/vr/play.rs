@@ -429,6 +429,12 @@ pub(crate) fn update(pad: &mut VrPad, head: Option<Posef>, mut grips: [Option<Po
         }
     }
     *GRIPS.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, grips, head));
+    // Session 38: the left hand's direction (walking where it points) and crouching by crouching.
+    if let Some(l) = grips[0] {
+        super::comfort::note_left_grip(l.orientation, l.position);
+    }
+    drop(g);
+    super::crouch::update(pad, head);
     theatre_update(head);
     hud_update(head);
     auto_recentre(head.is_some());

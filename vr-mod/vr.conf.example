@@ -10,6 +10,8 @@
 #VICTORY_VR_SNAP=30              # snap turn in 30 deg steps instead of smooth turning
 #VICTORY_VR_VIGNETTE=0.6         # tunnel vision while turning
 #VICTORY_VR_LEVEL=0              # let the game's camera pitch tilt the view on foot (default: level)
+#VICTORY_VR_MOVE=head            # walk where you look (hand = where the left hand points; default game:
+                                 # the game's camera, turned by the right stick); on foot only
 
 # Interface
 #VICTORY_VR_HUD=head             # HUD fixed in view (default: follow = a panel that follows lazily)
@@ -33,8 +35,13 @@
 #VICTORY_VR_TORSO_YAW=0           # Jason's chest does not turn with your head (default: follows past 40 deg)
 #VICTORY_VR_TORSO_DEADZONE=30     # chest follows sooner (degrees)
 
-# Experimental
-#VICTORY_VR_DOORS=1               # car doors by hand (handle placement not finished)
+# Crouch
+#VICTORY_VR_CROUCH=0             # do not crouch your character when you crouch (default on; seated players may want it off)
+#VICTORY_VR_CROUCH_DROP=0.35     # how far under your standing head height a crouch starts (metres, default 0.30)
+#VICTORY_VR_CROUCH_ARMED=1       # also with a weapon drawn (B reloads there, so off by default)
+
+# Car doors
+#VICTORY_VR_DOORS=0               # car doors by hand (on by default; 0 = only the Y button)
 
 # Driving
 #VICTORY_VR_WHEEL_GAIN=0.7       # calmer steering (1 = 1:1 with the car's wheel)
@@ -43,3 +50,5 @@
 #VICTORY_VR_SCREEN_BLUR=1        # keep the game's full-screen blur effects
 #LARP_MOTION_BLUR=on             # the game's motion blur (off in VR by default)
 #FG=0                            # no frame generation (fewer pictures per second, less latency)
+#VICTORY_VR_SCREEN_FX=1          # keep the game's vignette (incl. the low-health one), film grain and lens flares
+                                 # (off in VR unless settings.ini's vignette/film_grain/lens_flares rows are set)

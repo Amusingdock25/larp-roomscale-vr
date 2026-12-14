@@ -341,7 +341,13 @@ unsafe extern "system" fn frame_setup() {
             }
             // Session 30: `VICTORY_VR_EYE_OFFSET=<up>,<forward>` (metres): the eyes (and the hands with them, so the arms
             // keep their shape) moved against Jason's body, world up and the view's level forward. Default 0, 0.
-            if !theatre && let Some((up, fwd)) = eye_offset(super::play::in_vehicle()) {
+            // Session 38: + the crouch's eye lift on foot (`crouch.rs`: Jason's crouch hunches his head to his shoulders).
+            let (lift, pull) = if super::play::in_vehicle() { (0.0, 0.0) } else { super::crouch::eye_correction() };
+            let offset = match eye_offset(super::play::in_vehicle()) {
+                Some((up, fwd)) => Some((up + lift, fwd + pull)),
+                None => (lift != 0.0 || pull != 0.0).then_some((lift, pull)),
+            };
+            if !theatre && let Some((up, fwd)) = offset {
                 let h = (f[4].hypot(f[5])).max(1e-4);
                 f[12] += fwd * f[4] / h;
                 f[13] += fwd * f[5] / h;

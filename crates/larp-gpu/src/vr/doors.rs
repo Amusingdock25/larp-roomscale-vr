@@ -28,7 +28,7 @@ pub const MAX_DEG: f32 = 65.0;
 /// Hand within this distance of the handle's closed position counts as on it.
 pub const REACH_M: f32 = 0.10;
 /// Open fraction (of `MAX_DEG`) at which the door is open enough for the title's entry (~25 cm of pull at the handle).
-pub const ENTER_OPEN: f32 = 0.45;
+pub const ENTER_OPEN: f32 = 0.28;
 /// Grip force (0..1) that counts as a squeeze.
 pub const GRIP_ON: f32 = 0.6;
 /// Below this grip force a held door lets go.
@@ -89,8 +89,12 @@ pub fn reach(door: &Door, hand: [f32; 3]) -> f32 {
 /// One hand's state on a door.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hold {
-    /// Index into the door list it holds (None: not holding).
+    /// Index into the door list it holds (None: not holding); re-found every frame by `key` (session 34 `grab1`: the
+    /// list is re-sorted by distance every scan, so an index alone drifted onto another car's door).
     pub door: Option<usize>,
+    /// The held door's identity: (vehicle, seat slot). A hold never moves to another door.
+    pub vehicle: u32,
+    pub slot: Option<u8>,
     /// Swing in degrees (0..MAX_DEG) while held.
     pub swing: f32,
     /// Previous swing, for the haptic thunk when the door stops.
@@ -118,7 +122,10 @@ pub struct State {
 }
 
 /// One frame: `hands` the palms' positions and the grip force per hand (`None`: no tracked hand).
-pub fn step(state: &mut State, doors: &[Door], hands: [Option<([f32; 3], f32)>; 2]) -> Frame {
+///
+/// `hits[h]`: the door whose grab zone the hand is in this frame (the caller's zone test; the zone belongs to one car, so
+/// the grab can only be that car's door).
+pub fn step(state: &mut State, doors: &[Door], hands: [Option<([f32; 3], f32)>; 2], hits: [Option<usize>; 2]) -> Frame {
     let mut out = Frame::default();
     for h in 0..2 {
         let Some((pos, grip)) = hands[h] else {
@@ -126,10 +133,13 @@ pub fn step(state: &mut State, doors: &[Door], hands: [Option<([f32; 3], f32)>; 
             state.near[h] = None;
             continue;
         };
-        if let Some(i) = state.hold[h].door {
-            if grip < GRIP_OFF || i >= doors.len() {
+        if state.hold[h].door.is_some() {
+            let key = (state.hold[h].vehicle, state.hold[h].slot);
+            let found = doors.iter().position(|d| (d.vehicle, d.seat) == key);
+            state.hold[h].door = found;
+            if grip < GRIP_OFF || found.is_none() {
                 state.hold[h] = Hold::default();
-            } else {
+            } else if let Some(i) = found {
                 let swing = swing_deg(&doors[i], pos);
                 let full = swing >= MAX_DEG * 0.98;
                 if full && !state.hold[h].was_full {
@@ -145,16 +155,8 @@ pub fn step(state: &mut State, doors: &[Door], hands: [Option<([f32; 3], f32)>; 
                 continue;
             }
         }
-        // Not holding: the nearest handle in reach, a squeeze grabs it.
-        let near = doors
-            .iter()
-            .enumerate()
-            .filter_map(|(i, d)| {
-                let r = reach(d, pos);
-                (r < REACH_M).then_some((i, r))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i);
+        // Not holding: the door whose grab zone the hand is in; a squeeze grabs it.
+        let near = hits[h].filter(|&i| i < doors.len());
         if near.is_some() && state.near[h] != near {
             out.tick[h] = true;
         }
@@ -162,7 +164,7 @@ pub fn step(state: &mut State, doors: &[Door], hands: [Option<([f32; 3], f32)>; 
         if let Some(i) = near
             && grip >= GRIP_ON
         {
-            state.hold[h] = Hold { door: Some(i), swing: 0.0, was_full: false };
+            state.hold[h] = Hold { door: Some(i), vehicle: doors[i].vehicle, slot: doors[i].seat, swing: 0.0, was_full: false };
             state.entered = false;
         }
     }
@@ -215,19 +217,19 @@ mod tests {
         let doors = [d];
         let mut s = State::default();
         // Hand arrives at the handle without a squeeze: a tick, no grab.
-        let f = step(&mut s, &doors, [Some((d.handle, 0.0)), None]);
+        let f = step(&mut s, &doors, [Some((d.handle, 0.0)), None], [Some(0), None]);
         assert!(f.tick[0] && f.enter.is_none() && s.hold[0].door.is_none());
         // Squeeze: grabbed.
-        step(&mut s, &doors, [Some((d.handle, 0.9)), None]);
+        step(&mut s, &doors, [Some((d.handle, 0.9)), None], [Some(0), None]);
         assert_eq!(s.hold[0].door, Some(0));
         // Pull around the arc to 40 deg (ENTER_OPEN 0.45 of 65 = 29 deg): enter requested, once.
         let r = 0.6f32;
         let a = 40f32.to_radians();
         let pulled = [d.hinge[0] - r * a.sin(), d.hinge[1], d.hinge[2] + r * a.cos()];
-        let f = step(&mut s, &doors, [Some((pulled, 0.9)), None]);
+        let f = step(&mut s, &doors, [Some((pulled, 0.9)), None], [Some(0), None]);
         assert_eq!(f.enter, Some(0));
         assert!(f.open_deg > 35.0);
-        let f = step(&mut s, &doors, [Some((pulled, 0.9)), None]);
+        let f = step(&mut s, &doors, [Some((pulled, 0.9)), None], [Some(0), None]);
         assert_eq!(f.enter, None, "entry is asked once");
     }
 
@@ -236,9 +238,29 @@ mod tests {
         let d = door();
         let doors = [d];
         let mut s = State::default();
-        step(&mut s, &doors, [Some((d.handle, 0.9)), None]);
-        let f = step(&mut s, &doors, [Some((d.handle, 0.1)), None]);
+        step(&mut s, &doors, [Some((d.handle, 0.9)), None], [Some(0), None]);
+        let f = step(&mut s, &doors, [Some((d.handle, 0.1)), None], [Some(0), None]);
         assert!(f.enter.is_none());
         assert!(s.hold[0].door.is_none(), "let go below GRIP_OFF");
+    }
+
+    #[test]
+    fn hold_follows_its_door_when_the_list_is_reordered() {
+        // Session 34 `grab1`: the scan re-sorts the cars by distance; the hold must stay on its own car's door.
+        let a = door();
+        let mut b = door();
+        b.vehicle = 2;
+        b.handle[2] += 5.0;
+        b.hinge[2] += 5.0;
+        let mut s = State::default();
+        step(&mut s, &[a, b], [Some((a.handle, 0.9)), None], [Some(0), None]);
+        assert_eq!((s.hold[0].door, s.hold[0].vehicle), (Some(0), 1));
+        // Same hand, list reordered: the hold now points at index 1, still vehicle 1, no entry from a bogus swing.
+        let f = step(&mut s, &[b, a], [Some((a.handle, 0.9)), None], [Some(1), None]);
+        assert_eq!((s.hold[0].door, s.hold[0].vehicle), (Some(1), 1));
+        assert!(f.enter.is_none());
+        // The held car left the list: let go.
+        step(&mut s, &[b], [Some((a.handle, 0.9)), None], [None, None]);
+        assert!(s.hold[0].door.is_none());
     }
 }
